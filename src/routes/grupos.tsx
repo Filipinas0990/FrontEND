@@ -6,6 +6,7 @@ import {
   CalendarClock, CheckCircle2, AlertCircle, Ban, Link2, Copy, Store, Check,
   ChevronRight, QrCode, Smartphone, History, MapPin, PencilLine, Download,
   MessageSquareText, RotateCcw, Upload, ImagePlus, TriangleAlert, Maximize2, Trash2,
+  Pause, Play, PauseCircle,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -29,6 +30,7 @@ import { agruparPostagens } from "@/lib/timelineDisparo";
 import { ehFimDeSemana, nomeDoDia } from "@/lib/diaUtil";
 import { SeletorFimDeSemana } from "@/components/SeletorFimDeSemana";
 import { descreverRodizio, PRODUTOS_POR_ENVIO } from "@/lib/rodizio";
+import { produtosDaCampanha, resumoDaLista, type ProdutoDaCampanha } from "@/lib/pausaProduto";
 import { SEM_CATEGORIA, categoriasDe, normalizarCategoria } from "@/lib/categorias";
 import { CampoCategoria } from "@/components/CampoCategoria";
 import { isAdmin } from "@/lib/auth";
@@ -36,7 +38,7 @@ import {
   getFarmacias, getDisparos, cancelarDisparo, getConexoesDisparo, getMeusGrupos,
   getCarteiraOfertas, conectarMeuWhatsapp, getMeuWhatsappStatus, getUltimaEscolha,
   listarCatalogoProdutos, criarDisparo, getHorariosDisparo, nomeVisivel,
-  getDonosDeGrupos, getDisparoLogs, getDisparo,
+  getDonosDeGrupos, getDisparoLogs, getDisparo, pausarProdutoDisparo, getModoEnvio,
   getUltimosProdutosDisparados, atualizarSolicitacao, getProdutosDoCliente, imagemDoProdutoOferta,
   type CatalogoProdutoItem,
   type Farmacia, type DisparoResumo, type DisparoDetalhe, type ClienteCarteira, type GrupoWhatsApp,
@@ -135,6 +137,16 @@ function GruposPage() {
   });
   const pendentes = carteira.filter((c) => c.respondeu).length;
 
+  // Trava de envio (incidente 24/11/2026): o backend diz se ESTE sistema
+  // manda de verdade para o WhatsApp. Backend antigo sem a rota → erro →
+  // sem faixa: só avisa quando a resposta diz explicitamente que não envia.
+  const { data: modoEnvio } = useQuery({
+    queryKey: ["disparo-modo-envio"],
+    queryFn: getModoEnvio,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
   function escolherFarmacia(f: Farmacia) {
     setFarmacia(f);
     setGruposSel(new Set());   // troca de cliente começa sem nada marcado
@@ -163,6 +175,21 @@ function GruposPage() {
       }
     >
       <div className="space-y-5">
+        {modoEnvio?.envio_real === false && (
+          // Numa cópia de teste é o esperado. No servidor de produção é alarme:
+          // as campanhas aparecem como enviadas, mas não chegam em grupo nenhum.
+          <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+            <TriangleAlert className="size-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="text-sm text-amber-900">
+              <p className="font-semibold">Modo teste — nada sai para o WhatsApp</p>
+              <p className="text-xs mt-0.5">
+                Este sistema só registra o que enviaria. Os disparos aparecem como enviados, mas nenhuma
+                mensagem chega aos grupos. Se você está no sistema de produção, avise o responsável técnico.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* As abas só aparecem fora do fluxo — durante o disparo, quem guia é o stepper */}
         {(aba !== "disparo" || passo === 1) && (
           <div className="flex gap-1 border-b border-zinc-200">
@@ -2717,6 +2744,10 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
           cancelando={cancelar.isPending}
           onFechar={() => setConfirmando(null)}
           onConfirmar={() => cancelar.mutate(confirmando.id)}
+          onPausarProduto={() => {
+            setDetalheId(confirmando.id);
+            setConfirmando(null);
+          }}
         />
       )}
     </div>
@@ -2848,10 +2879,39 @@ function Dado({ rotulo, children }: { rotulo: string; children: React.ReactNode 
  * caiu no grupo do meu cliente?".
  */
 function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: () => void }) {
+  const queryClient = useQueryClient();
   const { data: d, isPending, error } = useQuery({
     queryKey: ["disparo", disparoId],
     queryFn: () => getDisparo(disparoId),
     staleTime: 15_000,
+  });
+
+  /*
+   * Pausar UM produto sem cancelar a campanha (pedido do dono, 23/11/2026):
+   * acabou o estoque ou mudou o preço — que está impresso na arte. Antes o
+   * gestor cancelava tudo e montava de novo sem aquele produto.
+   *
+   * Sem modal de confirmação: é reversível. O aviso diz o NOME do produto e
+   * traz "Desfazer" — clicou no produto errado, volta na hora.
+   */
+  const pausa = useMutation({
+    mutationFn: (v: { indice: number; pausado: boolean }) =>
+      pausarProdutoDisparo(disparoId, v.indice, v.pausado),
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: ["disparo", disparoId] });
+      queryClient.invalidateQueries({ queryKey: ["disparos"] });
+      const nome = r.rotulo ?? `Arte pronta ${r.indice + 1}`;
+      toast.success(
+        r.pausado ? `"${nome}" pausado — não sai até você reativar.` : `"${nome}" reativado — voltou para a fila.`,
+        {
+          action: {
+            label: "Desfazer",
+            onClick: () => pausa.mutate({ indice: r.indice, pausado: !r.pausado }),
+          },
+        },
+      );
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Não foi possível mudar o produto."),
   });
 
   const chip = d ? (STATUS_CHIP[d.status] ?? {
@@ -2859,11 +2919,12 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
   }) : null;
   const Icone = chip?.icone ?? Send;
 
-  const total = d?.produtos.length ?? 0;
+  const produtos = useMemo(() => (d ? produtosDaCampanha(d) : []), [d]);
+  const { sairam: jaSairam, faltam, pausados, total } = resumoDaLista(produtos);
   // Envio único manda a lista inteira de uma vez: não há fila a acompanhar.
   const temRodizio = !!d && d.repetir !== "nunca" && total > 0;
-  const jaSairam = d ? Math.min(Math.max(0, d.cursor_midia), total) : 0;
-  const faltam = total - jaSairam;
+  const ativa = d?.status === "agendado" || d?.status === "enviando";
+  const algumPausavel = produtos.some((p) => p.podePausar || p.podeReativar);
 
   return (
     <div
@@ -2969,6 +3030,7 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
                     <p className="text-xs text-zinc-500">
                       <strong className="text-zinc-800">{jaSairam}</strong> de {total} já postado(s)
                       {faltam > 0 && ` · faltam ${faltam}`}
+                      {pausados > 0 && <span className="text-amber-700 font-medium"> · {pausados} pausado(s)</span>}
                     </p>
                   </div>
                   <div className="mt-1.5 h-2 rounded-full bg-zinc-100 overflow-hidden">
@@ -2982,7 +3044,9 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
                       ? `Ao chegar no fim a lista recomeça — quem encerra a campanha é a data de término.`
                       : faltam > 0
                         ? `Quando os ${faltam} que faltam saírem, a campanha se encerra sozinha.`
-                        : `A lista acabou — a campanha está encerrada.`}
+                        : pausados > 0 && ativa
+                          ? `Só restam produtos pausados: nada sai até você reativar um deles (ou cancelar a campanha).`
+                          : `A lista acabou — a campanha está encerrada.`}
                   </p>
                 </div>
               )}
@@ -2990,27 +3054,25 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
               {/* ── Quais produtos ── */}
               {total > 0 && (
                 <div>
-                  <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+                  <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">
                     {temRodizio ? "O que já saiu e o que falta" : "O que vai no disparo"}
                   </p>
-                  <ul className="space-y-1 max-h-56 overflow-y-auto pr-1">
-                    {d.produtos.map((rotulo, i) => {
-                      // Com rodízio, tudo antes do cursor já foi para o grupo.
-                      const saiu = !temRodizio ? d.status === "enviado" : i < jaSairam;
-                      return (
-                        <li key={i} className="flex items-start gap-2 text-xs">
-                          {saiu ? (
-                            <CheckCircle2 className="size-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                          ) : (
-                            <Clock className="size-3.5 text-zinc-300 shrink-0 mt-0.5" />
-                          )}
-                          <span className={saiu ? "text-zinc-700" : "text-zinc-400"}>
-                            {/* Arte pronta sobe sem rótulo: não é produto do catálogo */}
-                            {rotulo ?? `Arte pronta ${i + 1}`}
-                          </span>
-                        </li>
-                      );
-                    })}
+                  {ativa && algumPausavel && (
+                    <p className="text-[11px] text-zinc-500 mb-2">
+                      Produto sem estoque ou com preço mudado? Pause só ele — a campanha continua com os outros.
+                      {d.status === "enviando" && temRodizio && " A postagem que está saindo agora já foi montada; a pausa vale a partir da próxima."}
+                    </p>
+                  )}
+                  <ul className="space-y-1 max-h-72 overflow-y-auto pr-1">
+                    {produtos.map((p) => (
+                      <LinhaProdutoCampanha
+                        key={p.indice}
+                        produto={p}
+                        mudando={pausa.isPending && pausa.variables?.indice === p.indice}
+                        bloqueado={pausa.isPending}
+                        onPausar={(pausado) => pausa.mutate({ indice: p.indice, pausado })}
+                      />
+                    ))}
                   </ul>
                 </div>
               )}
@@ -3022,6 +3084,96 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
         </div>
       </div>
     </div>
+  );
+}
+
+/** O que cada estado diz embaixo do nome do produto. */
+const ESTADO_PRODUTO: Record<ProdutoDaCampanha["estado"], string> = {
+  saiu:     "",
+  na_fila:  "",
+  devendo:  "Perdeu a vez enquanto estava pausado — sai na próxima postagem.",
+  pausado:  "Pausado — não sai até você reativar.",
+  nao_saiu: "Não saiu: estava pausado.",
+};
+
+/**
+ * Um produto no acompanhamento da campanha, com o botão de pausar/reativar.
+ *
+ * O botão só aparece quando faz sentido (campanha ativa, produto que ainda vai
+ * sair). Quando o servidor recusaria, o motivo aparece no lugar do botão — em
+ * vez de um botão que dá erro.
+ */
+function LinhaProdutoCampanha({
+  produto, mudando, bloqueado, onPausar,
+}: {
+  produto:   ProdutoDaCampanha;
+  /** Esta linha está esperando o servidor. */
+  mudando:   boolean;
+  /** Alguma linha está esperando — evita dois cliques cruzados. */
+  bloqueado: boolean;
+  onPausar:  (pausado: boolean) => void;
+}) {
+  const p = produto;
+  const pausado = p.estado === "pausado";
+
+  const icone =
+    p.estado === "saiu"     ? <CheckCircle2 className="size-3.5 text-emerald-600 shrink-0 mt-0.5" /> :
+    p.estado === "pausado"  ? <PauseCircle className="size-3.5 text-amber-600 shrink-0 mt-0.5" /> :
+    p.estado === "devendo"  ? <Clock className="size-3.5 text-amber-500 shrink-0 mt-0.5" /> :
+    p.estado === "nao_saiu" ? <Ban className="size-3.5 text-zinc-400 shrink-0 mt-0.5" /> :
+                              <Clock className="size-3.5 text-zinc-300 shrink-0 mt-0.5" />;
+
+  const corNome =
+    p.estado === "saiu"    ? "text-zinc-700" :
+    p.estado === "pausado" ? "text-amber-900" :
+                             "text-zinc-500";
+
+  // Pausado que já tinha perdido a vez: reativar faz ele sair logo.
+  const legenda = pausado && p.perdeuAVez
+    ? "Pausado — perdeu a vez; reativado, sai na próxima postagem."
+    : ESTADO_PRODUTO[p.estado];
+
+  return (
+    <li
+      className={`flex items-center gap-2 text-xs rounded-lg px-2 py-1.5 ${
+        pausado ? "bg-amber-50 ring-1 ring-amber-200" : "hover:bg-zinc-50"
+      }`}
+    >
+      {icone}
+      <span className="min-w-0 flex-1">
+        <span className={`block break-words ${corNome}`}>{p.rotulo}</span>
+        {legenda && <span className="block text-[11px] text-amber-700">{legenda}</span>}
+      </span>
+
+      {p.podePausar && (
+        <button
+          onClick={() => onPausar(true)}
+          disabled={bloqueado}
+          title="Não sai mais até você reativar. A campanha continua com os outros."
+          className="shrink-0 flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-zinc-600 border border-zinc-200 rounded-md hover:border-amber-300 hover:text-amber-700 hover:bg-white disabled:opacity-50 transition"
+        >
+          {mudando ? <Loader2 className="size-3 animate-spin" /> : <Pause className="size-3" />}
+          Pausar
+        </button>
+      )}
+
+      {p.podeReativar && (
+        <button
+          onClick={() => onPausar(false)}
+          disabled={bloqueado}
+          title="Volta para a fila da campanha."
+          className="shrink-0 flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-200 bg-white rounded-md hover:bg-emerald-50 disabled:opacity-50 transition"
+        >
+          {mudando ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
+          Reativar
+        </button>
+      )}
+
+      {/* Último ativo de um envio único, envio já saindo: diz por quê, em vez de um botão que daria erro */}
+      {!p.podePausar && !p.podeReativar && p.bloqueio && p.estado !== "saiu" && (
+        <span className="shrink-0 max-w-[45%] text-right text-[10px] text-zinc-400 leading-tight">{p.bloqueio}</span>
+      )}
+    </li>
   );
 }
 
@@ -3042,12 +3194,18 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
  * na lista: quem está clicando em rajada não acerta o próximo por inércia.
  */
 function ModalConfirmarCancelamento({
-  disparo, cancelando, onFechar, onConfirmar,
+  disparo, cancelando, onFechar, onConfirmar, onPausarProduto,
 }: {
   disparo:    DisparoResumo;
   cancelando: boolean;
   onFechar:   () => void;
   onConfirmar: () => void;
+  /**
+   * Abre o acompanhamento para pausar só um produto. Até 23/11/2026 o gestor
+   * cancelava a campanha inteira quando UM produto acabava o estoque ou mudava
+   * de preço — é aqui que ele chega quando está prestes a fazer isso.
+   */
+  onPausarProduto?: () => void;
 }) {
   const repeticao = REPETICAO_ROTULO[disparo.repetir] ?? "";
 
@@ -3085,6 +3243,22 @@ function ModalConfirmarCancelamento({
             </p>
           )}
         </div>
+
+        {onPausarProduto && disparo.total_midias > 1 && (
+          <div className="mx-6 mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-center gap-3">
+            <PauseCircle className="size-5 text-amber-600 shrink-0" />
+            <p className="text-xs text-amber-900 flex-1">
+              É só um produto que acabou o estoque ou mudou de preço? Pause só ele — a campanha continua com os outros.
+            </p>
+            <button
+              onClick={onPausarProduto}
+              disabled={cancelando}
+              className="shrink-0 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-white border border-amber-300 rounded-lg hover:bg-amber-100 disabled:opacity-50 transition"
+            >
+              Pausar um produto
+            </button>
+          </div>
+        )}
 
         <div className="px-6 py-4 border-t border-zinc-100 flex justify-end gap-2">
           <button
@@ -3140,6 +3314,9 @@ function LinhaDisparo({
             </span>
             <span className="block text-[11px] text-zinc-500 mt-0.5">
               {disparo.total_grupos} grupo(s) · {disparo.total_midias} criativo(s)
+              {!!disparo.total_pausados && (disparo.status === "agendado" || disparo.status === "enviando") && (
+                <span className="text-amber-700 font-medium"> · {disparo.total_pausados} pausado(s)</span>
+              )}
               {disparo.status === "agendado"
                 ? ` · próximo envio ${fmtData(disparo.proximo_envio ?? disparo.agendado_para)}`
                 : ` · ${fmtData(disparo.ultimo_envio ?? disparo.criado_em)}`}

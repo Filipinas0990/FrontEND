@@ -1453,6 +1453,8 @@ export interface DisparoResumo {
   repetir_produtos?: boolean
   /** true = esta campanha foi criada com o fim de semana liberado. */
   permitir_fim_de_semana?: boolean
+  /** Quantos produtos o gestor pausou nesta campanha (migration 0047). */
+  total_pausados?: number
 }
 
 /**
@@ -1506,10 +1508,45 @@ export interface DisparoDetalhe {
   cursor_midia: number
   /** Rótulo de cada criativo, na ordem do rodízio. null = arte pronta. */
   produtos: (string | null)[]
+  /** Índices em `produtos` que o gestor pausou — não saem até reativar. */
+  produtos_pausados?: number[]
+  /**
+   * Índices que perderam a vez por estarem pausados: ficam atrás do cursor,
+   * mas NÃO saíram. Reativados, saem na postagem seguinte.
+   */
+  produtos_pulados?: number[]
 }
 
 export function getDisparo(id: number): Promise<DisparoDetalhe> {
   return req(`/api/disparos/${id}`)
+}
+
+/**
+ * Se ESTE sistema envia de verdade para o WhatsApp. false = modo teste (falta
+ * WHATSAPP_ENVIO_REAL=true na .env do backend): a tela de Grupos mostra uma
+ * faixa de aviso.
+ */
+export function getModoEnvio(): Promise<{ envio_real: boolean }> {
+  return req("/api/disparos/modo-envio")
+}
+
+export interface PausaProduto {
+  indice: number
+  rotulo: string | null
+  pausado: boolean
+  produtos_pausados: number[]
+}
+
+/**
+ * Pausa (`pausado: true`) ou reativa UM produto de uma campanha em andamento,
+ * sem cancelar a campanha — produto sem estoque ou com preço mudado.
+ * `indice` é a posição em `DisparoDetalhe.produtos`.
+ */
+export function pausarProdutoDisparo(id: number, indice: number, pausado: boolean): Promise<PausaProduto> {
+  return req(`/api/disparos/${id}/produtos/${indice}`, {
+    method: "PATCH",
+    body: JSON.stringify({ pausado }),
+  })
 }
 
 /** Cria/reconecta a instância Evolution do gestor logado e retorna o QR code. */
