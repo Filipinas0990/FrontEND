@@ -4,7 +4,7 @@ import { CalendarRange, ChevronDown } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { getPeriodoDisponivel } from "@/lib/api";
 import {
-  usePeriod, intervaloDoMes, mesDoIntervalo, nomeDoMes, rotuloIntervalo,
+  usePeriod, intervaloDoMes, nomeDoMes, rotuloIntervalo,
 } from "@/contexts/PeriodContext";
 
 /** Mesmo limite do backend (src/farmacias/periodo.ts). */
@@ -37,15 +37,28 @@ export function SeletorIntervalo({ escuro = false }: { escuro?: boolean }) {
   const [de, setDe] = useState(intervalo?.inicio ?? "");
   const [ate, setAte] = useState(intervalo?.fim ?? "");
 
-  const { data: disponivel } = useQuery({
+  const { data: disponivel, refetch } = useQuery({
     queryKey: ["periodo-disponivel"],
     queryFn: getPeriodoDisponivel,
-    staleTime: 10 * 60_000,
+    staleTime: 60_000,
   });
   const primeiro = disponivel?.primeiro_dia ?? null;
   const ultimo = disponivel?.ultimo_dia ?? null;
   const meses = primeiro && ultimo ? mesesEntre(primeiro, ultimo) : [];
-  const mesAtivo = intervalo ? mesDoIntervalo(intervalo) : null;
+
+  /** Mês em andamento vai só até o último dia coletado (comparação justa com os mesmos N dias antes). */
+  function faixaDoMes(m: string) {
+    const { inicio, fim } = intervaloDoMes(m);
+    return { inicio, fim: ultimo && fim > ultimo ? ultimo : fim };
+  }
+
+  /** Ao abrir, pergunta de novo até que dia há coleta: a página pode estar aberta desde antes da última importação. */
+  function abrirOuFechar(abrir: boolean) {
+    setAberto(abrir);
+    if (!abrir) return;
+    void refetch();
+    if (intervalo) { setDe(intervalo.inicio); setAte(intervalo.fim); }
+  }
 
   const erroDeAte = !de || !ate ? null
     : de > ate ? "A data inicial é depois da final."
@@ -62,7 +75,7 @@ export function SeletorIntervalo({ escuro = false }: { escuro?: boolean }) {
     : intervalo ? "border-2 border-zinc-900 bg-zinc-900/5 text-zinc-900 font-semibold" : "border-2 border-zinc-200 text-zinc-500 hover:border-zinc-300 hover:text-zinc-700";
 
   return (
-    <Popover open={aberto} onOpenChange={setAberto}>
+    <Popover open={aberto} onOpenChange={abrirOuFechar}>
       <PopoverTrigger asChild>
         <button
           className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold transition-colors ${classeBotao}`}
@@ -83,15 +96,16 @@ export function SeletorIntervalo({ escuro = false }: { escuro?: boolean }) {
               <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Mês fechado</p>
               <div className="grid grid-cols-2 gap-2">
                 {meses.map((m) => {
-                  const { inicio, fim } = intervaloDoMes(m);
-                  const parcial = (primeiro && inicio < primeiro) || (ultimo && fim > ultimo);
+                  const { inicio, fim } = faixaDoMes(m);
+                  const parcial = (primeiro && inicio < primeiro) || fim !== intervaloDoMes(m).fim;
+                  const ativo = intervalo?.inicio === inicio && intervalo?.fim === fim;
                   return (
                     <button
                       key={m}
                       onClick={() => escolher(inicio, fim)}
                       title={parcial ? "Mês com coleta só em parte dos dias" : undefined}
                       className={`rounded-lg border px-2 py-1.5 text-sm capitalize transition-colors ${
-                        mesAtivo === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:border-zinc-400"
+                        ativo ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:border-zinc-400"
                       }`}
                     >
                       {nomeDoMes(m)}{parcial ? " *" : ""}
@@ -102,7 +116,7 @@ export function SeletorIntervalo({ escuro = false }: { escuro?: boolean }) {
               {meses.some((m) => {
                 const { inicio, fim } = intervaloDoMes(m);
                 return inicio < primeiro! || fim > ultimo!;
-              }) && <p className="text-[11px] text-zinc-400">* mês com coleta só em parte dos dias</p>}
+              }) && <p className="text-[11px] text-zinc-400">* mês com coleta só em parte dos dias; o mês atual vai até o último dia coletado</p>}
             </div>
 
             <div className="space-y-2 border-t border-zinc-100 pt-3">
