@@ -1,15 +1,5 @@
 import { useState } from "react";
 import { useQueries } from "@tanstack/react-query";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from "recharts";
 import { BarChart2, AlertCircle, Loader2 } from "lucide-react";
 import { getFarmacias } from "@/lib/api";
 import type { Farmacia } from "@/lib/api";
@@ -125,8 +115,6 @@ export function FarmaciaComparativoPanel({ farmaciaId, farmaciaNome }: FarmaciaC
     });
   }
 
-  const allSelected = activePeriods.length === 3;
-
   // Busca os 3 períodos em paralelo (sempre, para não perder cache)
   const results = useQueries({
     queries: PERIODS.map((dias) => ({
@@ -147,13 +135,6 @@ export function FarmaciaComparativoPanel({ farmaciaId, farmaciaNome }: FarmaciaC
   };
 
   const visiblePeriods = PERIODS.filter((p) => activePeriods.includes(p));
-
-  // Dados para o gráfico (só quando todos os 3 estão ativos)
-  const barData = [
-    { metrica: "Receita",  "7d": snapMap[7]?.receita_total ?? 0,  "15d": snapMap[15]?.receita_total ?? 0,  "30d": snapMap[30]?.receita_total ?? 0  },
-    { metrica: "Vendas",   "7d": snapMap[7]?.vendas_realizadas ?? 0, "15d": snapMap[15]?.vendas_realizadas ?? 0, "30d": snapMap[30]?.vendas_realizadas ?? 0 },
-    { metrica: "Atend.",   "7d": snapMap[7]?.total_atendimentos ?? 0, "15d": snapMap[15]?.total_atendimentos ?? 0, "30d": snapMap[30]?.total_atendimentos ?? 0 },
-  ];
 
   return (
     <section className="space-y-4">
@@ -220,36 +201,6 @@ export function FarmaciaComparativoPanel({ farmaciaId, farmaciaNome }: FarmaciaC
         )}
       </div>
 
-      {/* ── Gráfico — só aparece com os 3 períodos selecionados ── */}
-      {!isLoading && allSelected && (
-        <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm p-5">
-          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-4">
-            Evolução por Métrica — 7 / 15 / 30 dias
-          </p>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={barData} margin={{ top: 4, right: 16, left: 0, bottom: 0 }} barCategoryGap="30%" barGap={4}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-              <XAxis dataKey="metrica" tick={{ fontSize: 11, fill: "#71717a" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} axisLine={false} tickLine={false} width={50}
-                tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)} />
-              <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8, border: "1px solid #e4e4e7" }}
-                formatter={(v: number, name: string) => [v.toLocaleString("pt-BR"), name]} />
-              <Legend wrapperStyle={{ fontSize: 11 }}
-                formatter={(value) => <span style={{ color: "#52525b" }}>{value}</span>} />
-              <Bar dataKey="7d"  name="7 dias"  fill={PERIOD_COLOR[7]}  radius={[4, 4, 0, 0]} maxBarSize={36} />
-              <Bar dataKey="15d" name="15 dias" fill={PERIOD_COLOR[15]} radius={[4, 4, 0, 0]} maxBarSize={36} />
-              <Bar dataKey="30d" name="30 dias" fill={PERIOD_COLOR[30]} radius={[4, 4, 0, 0]} maxBarSize={36} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-
-      {/* Dica quando o gráfico está oculto */}
-      {!isLoading && !allSelected && (
-        <p className="text-[11px] text-zinc-400 text-center">
-          Selecione os 3 períodos para ver o gráfico comparativo.
-        </p>
-      )}
     </section>
   );
 }
