@@ -6,7 +6,7 @@ import {
   CalendarClock, CheckCircle2, AlertCircle, Ban, Link2, Copy, Store, Check,
   ChevronRight, QrCode, Smartphone, History, MapPin, PencilLine, Download,
   MessageSquareText, RotateCcw, Upload, ImagePlus, TriangleAlert, Maximize2, Trash2,
-  Pause, Play, PauseCircle,
+  Pause, Play, PauseCircle, Plus, Type, User, Repeat, Layers,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -29,7 +29,7 @@ import { combinaComFarmacia } from "@/lib/nomeGrupo";
 import { agruparPostagens } from "@/lib/timelineDisparo";
 import { ehFimDeSemana, nomeDoDia } from "@/lib/diaUtil";
 import { SeletorFimDeSemana } from "@/components/SeletorFimDeSemana";
-import { descreverRodizio, PRODUTOS_POR_ENVIO } from "@/lib/rodizio";
+import { descreverRodizio, porEnvioDe } from "@/lib/rodizio";
 import { produtosDaCampanha, resumoDaLista, type ProdutoDaCampanha } from "@/lib/pausaProduto";
 import { SEM_CATEGORIA, categoriasDe, normalizarCategoria } from "@/lib/categorias";
 import { CampoCategoria } from "@/components/CampoCategoria";
@@ -55,9 +55,11 @@ const RECENTES = "__recentes__";
 
 export const Route = createFileRoute("/grupos")({
   component: GruposPage,
-  // ?aba=clientes abre direto na carteira (usado pelos atalhos de Anúncios)
+  // ?aba=clientes|historico|disparo abre direto na aba pedida (padrão: ofertas dos clientes)
   validateSearch: (busca: Record<string, unknown>): { aba?: Aba } =>
-    busca.aba === "clientes" ? { aba: "clientes" } : {},
+    busca.aba === "clientes" || busca.aba === "historico" || busca.aba === "disparo"
+      ? { aba: busca.aba }
+      : {},
   head: () => ({ meta: [{ title: "Grupos — GrupoSymbol" }] }),
 });
 
@@ -77,13 +79,23 @@ function fmtDia(iso: string | null): string {
  * gestor já editou fora e sobe pronta, para o produto único que não vale
  * cadastrar no banco. Ela pula a escolha de produto e de preço e vai direto
  * para o agendamento.
+ *
+ * `texto` também não é template: é o disparo SÓ DE TEXTO (pedido do dono,
+ * 09/12/2026) — links e frases, sem imagem. O gestor escreve as mensagens e
+ * segue para o mesmo agendamento, com as mesmas regras; quando repete, sai
+ * uma mensagem por horário.
  */
-type ModeloId = "padrao" | "abre" | "fecha" | "cliente" | "destaque" | "vermelho" | "novo";
+type ModeloId = "padrao" | "abre" | "fecha" | "cliente" | "destaque" | "vermelho" | "novo" | "texto";
 
 function GruposPage() {
   const { aba: abaInicial } = Route.useSearch();
-  const [aba, setAba] = useState<Aba>(abaInicial ?? "disparo");
+  // Padrão em "clientes": é onde os gestores trabalham no dia a dia (carteira + histórico).
+  const [aba, setAba] = useState<Aba>(abaInicial ?? "clientes");
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (abaInicial) setAba(abaInicial);
+  }, [abaInicial]);
 
   // ── Estado do fluxo ─────────────────────────────────────────────────────────
   const [passo, setPasso] = useState<Passo>(1);
@@ -130,7 +142,7 @@ function GruposPage() {
   // Disparo por cliente (aba de ofertas) — continua no wizard antigo
   const [clienteDisparo, setClienteDisparo] = useState<number | null>(null);
 
-  const { data: carteira = [] } = useQuery({
+  const { data: carteira = [], isLoading: carregandoCarteira, isFetching: atualizandoCarteira } = useQuery({
     queryKey: ["ofertas-carteira"],
     queryFn: getCarteiraOfertas,
     staleTime: 60_000,
@@ -160,25 +172,68 @@ function GruposPage() {
     setModelo(null);
   }
 
+  const noCabecalhoPrincipal = aba !== "disparo" || passo === 1;
+
   return (
     <AppShell
       title="Grupos"
+      hideHeader={noCabecalhoPrincipal}
       headerRight={
         passo > 1 && aba === "disparo" ? (
           <button
             onClick={recomecar}
-            className="flex items-center gap-2 py-2 px-3 text-sm font-medium text-zinc-600 border border-zinc-200 rounded-md hover:bg-zinc-50"
+            className="flex items-center gap-2 py-2 px-3 text-sm font-medium text-zinc-600 border border-zinc-200 rounded-xl hover:bg-zinc-50 transition"
           >
             <X className="size-3.5" /> Recomeçar
           </button>
         ) : null
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-6">
+        {noCabecalhoPrincipal && (
+          <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-red-500 via-brand to-[#5c0a24] px-6 py-5 sm:px-7 sm:py-6 text-white shadow-lg">
+            <div className="pointer-events-none absolute -right-12 -top-16 size-56 rounded-full bg-white/10 blur-2xl" />
+            <div className="pointer-events-none absolute -bottom-20 left-1/3 size-52 rounded-full bg-black/15 blur-2xl" />
+
+            <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white/90">
+                  <Send className="size-3" /> Central de WhatsApp
+                </div>
+                <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight leading-tight">
+                  Grupos & Ofertas
+                </h1>
+                <p className="text-sm text-white/80 max-w-xl">
+                  Monte campanhas a partir das listas dos clientes e acompanhe cada disparo nos grupos.
+                </p>
+              </div>
+
+              {/* Navegação principal: as duas áreas mais usadas em destaque, disparo manual ao lado */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-black/20 p-1.5 ring-1 ring-white/15 backdrop-blur-sm self-start lg:self-auto">
+                <AbaBtn ativa={aba === "clientes"} onClick={() => setAba("clientes")} icone={Inbox} badge={pendentes}>
+                  Ofertas dos clientes
+                </AbaBtn>
+                <AbaBtn ativa={aba === "historico"} onClick={() => setAba("historico")} icone={History}>
+                  Histórico
+                </AbaBtn>
+                <span className="hidden sm:block w-px h-5 bg-white/20 mx-0.5" aria-hidden="true" />
+                <AbaBtn
+                  ativa={aba === "disparo"}
+                  onClick={() => setAba("disparo")}
+                  icone={Send}
+                  secundaria
+                >
+                  Novo disparo
+                </AbaBtn>
+              </div>
+            </div>
+          </section>
+        )}
+
         {modoEnvio?.envio_real === false && (
           // Numa cópia de teste é o esperado. No servidor de produção é alarme:
           // as campanhas aparecem como enviadas, mas não chegam em grupo nenhum.
-          <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 shadow-sm">
             <TriangleAlert className="size-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="text-sm text-amber-900">
               <p className="font-semibold">Modo teste — nada sai para o WhatsApp</p>
@@ -187,21 +242,6 @@ function GruposPage() {
                 mensagem chega aos grupos. Se você está no sistema de produção, avise o responsável técnico.
               </p>
             </div>
-          </div>
-        )}
-
-        {/* As abas só aparecem fora do fluxo — durante o disparo, quem guia é o stepper */}
-        {(aba !== "disparo" || passo === 1) && (
-          <div className="flex gap-1 border-b border-zinc-200">
-            <AbaBtn ativa={aba === "disparo"} onClick={() => setAba("disparo")} icone={Send}>
-              Novo disparo
-            </AbaBtn>
-            <AbaBtn ativa={aba === "clientes"} onClick={() => setAba("clientes")} icone={Inbox} badge={pendentes}>
-              Ofertas dos clientes
-            </AbaBtn>
-            <AbaBtn ativa={aba === "historico"} onClick={() => setAba("historico")} icone={History}>
-              Histórico
-            </AbaBtn>
           </div>
         )}
 
@@ -251,7 +291,12 @@ function GruposPage() {
         )}
 
         {aba === "clientes" && (
-          <AbaClientes carteira={carteira} onMontar={(c) => setClienteDisparo(c.farmacia_id)} />
+          <AbaClientes
+            carteira={carteira}
+            carregando={carregandoCarteira}
+            atualizando={atualizandoCarteira}
+            onMontar={(c) => setClienteDisparo(c.farmacia_id)}
+          />
         )}
 
         {aba === "historico" && <AbaHistorico onNovo={() => { setAba("disparo"); recomecar(); }} />}
@@ -276,25 +321,34 @@ function GruposPage() {
 // ── Abas e stepper ────────────────────────────────────────────────────────────
 
 function AbaBtn({
-  ativa, onClick, icone: Icone, badge, children,
+  ativa, onClick, icone: Icone, badge, secundaria, children,
 }: {
   ativa: boolean;
   onClick: () => void;
   icone: typeof Send;
   badge?: number;
+  secundaria?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition ${
-        ativa ? "border-brand text-brand" : "border-transparent text-zinc-500 hover:text-zinc-800"
+      className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl whitespace-nowrap transition-all ${
+        ativa
+          ? "bg-white text-brand shadow-sm"
+          : secundaria
+            ? "text-white/75 hover:text-white hover:bg-white/10"
+            : "text-white/85 hover:text-white hover:bg-white/15"
       }`}
     >
-      <Icone className="size-4" />
+      <Icone className="size-4 shrink-0" />
       {children}
       {badge != null && badge > 0 && (
-        <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-400 text-brand text-[11px] font-bold grid place-items-center">
+        <span
+          className={`min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold grid place-items-center ${
+            ativa ? "bg-amber-400 text-brand" : "bg-amber-400 text-brand shadow-sm"
+          }`}
+        >
           {badge}
         </span>
       )}
@@ -317,7 +371,7 @@ function Stepper({
   onIr: (p: Passo) => void;
 }) {
   return (
-    <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm px-5 py-3.5 flex items-center gap-2 flex-wrap">
+    <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm px-5 py-3.5 flex items-center gap-2 flex-wrap">
       {PASSOS.map((p, i) => {
         const feito = p.n < passo;
         const atual = p.n === passo;
@@ -327,12 +381,12 @@ function Stepper({
             <button
               onClick={() => { if (feito) onIr(p.n); }}
               disabled={!feito}
-              className={`flex items-center gap-2 rounded-lg px-2 py-1 transition ${
+              className={`flex items-center gap-2 rounded-xl px-2.5 py-1 transition ${
                 feito ? "hover:bg-zinc-50 cursor-pointer" : "cursor-default"
               }`}
             >
               <span className={`size-6 rounded-full grid place-items-center text-[11px] font-bold ${
-                atual ? "bg-brand text-white"
+                atual ? "bg-brand text-white shadow-sm"
                 : feito ? "bg-emerald-100 text-emerald-700"
                 : "bg-zinc-100 text-zinc-400"
               }`}>
@@ -349,9 +403,9 @@ function Stepper({
       })}
 
       {farmacia && (
-        <span className="ml-auto flex items-center gap-1.5 text-xs text-zinc-500 min-w-0">
+        <span className="ml-auto flex items-center gap-1.5 text-xs text-zinc-500 min-w-0 bg-zinc-50 px-3 py-1.5 rounded-xl ring-1 ring-zinc-200/70">
           <Store className="size-3.5 shrink-0 text-brand" />
-          <span className="truncate font-medium text-zinc-700">{nomeVisivel(farmacia)}</span>
+          <span className="truncate font-semibold text-zinc-700">{nomeVisivel(farmacia)}</span>
         </span>
       )}
     </div>
@@ -384,14 +438,14 @@ function PassoFarmacia({ onEscolher }: { onEscolher: (f: Farmacia) => void }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="flex items-center gap-2 px-4 py-2.5 bg-white rounded-xl ring-1 ring-black/5 shadow-sm flex-1 max-w-sm">
+      <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm p-2.5 flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2 px-3.5 py-2 bg-zinc-50 border border-zinc-200/90 rounded-xl flex-1 max-w-sm focus-within:bg-white focus-within:border-brand/40 focus-within:ring-2 focus-within:ring-brand/15 transition">
           <Search className="size-4 text-zinc-400 shrink-0" />
           <input
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar farmácia..."
-            className="bg-transparent outline-none text-sm flex-1"
+            placeholder="Buscar farmácia ou cidade..."
+            className="bg-transparent outline-none text-sm flex-1 min-w-0 placeholder:text-zinc-400"
           />
           {busca && (
             <button onClick={() => setBusca("")} className="text-zinc-400 hover:text-zinc-700">
@@ -401,20 +455,20 @@ function PassoFarmacia({ onEscolher }: { onEscolher: (f: Farmacia) => void }) {
         </div>
         <button
           onClick={() => refetch()}
-          className="flex items-center gap-2 px-3 py-2.5 text-sm font-medium text-zinc-600 border border-zinc-200 bg-white rounded-xl hover:bg-zinc-50 transition"
+          className="flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-zinc-700 border border-zinc-200 bg-white rounded-xl hover:bg-zinc-50 transition"
         >
-          <RefreshCw className={`size-4 ${isFetching ? "animate-spin" : ""}`} /> Atualizar
+          <RefreshCw className={`size-4 ${isFetching ? "animate-spin text-brand" : ""}`} /> Atualizar
         </button>
       </div>
 
-      <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-zinc-100">
-          <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+      <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-zinc-100 bg-zinc-50/50 flex items-center justify-between">
+          <p className="text-xs font-bold text-zinc-700 uppercase tracking-wider">
             Escolha a farmácia {rows.length > 0 && `(${rows.length})`}
           </p>
         </div>
 
-        <div className="divide-y divide-zinc-50">
+        <div className="divide-y divide-zinc-100">
           {isLoading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-zinc-400 text-sm">
               <Loader2 className="size-4 animate-spin" /> Carregando farmácias...
@@ -430,7 +484,7 @@ function PassoFarmacia({ onEscolher }: { onEscolher: (f: Farmacia) => void }) {
                 onClick={() => onEscolher(f)}
                 className="w-full px-5 py-4 flex items-center gap-4 text-left hover:bg-brand/5 transition-colors group"
               >
-                <div className="size-9 rounded-full bg-zinc-100 text-zinc-500 grid place-items-center text-[11px] font-bold shrink-0 group-hover:bg-brand group-hover:text-white transition-colors">
+                <div className="size-10 rounded-xl bg-zinc-100 text-zinc-600 grid place-items-center text-xs font-bold shrink-0 group-hover:bg-brand group-hover:text-white transition-colors">
                   {nomeVisivel(f).slice(0, 2).toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -924,6 +978,11 @@ function PassoCriativo({
   const [arquivos, setArquivos] = useState<ArquivoSubido[]>([]);
   const proximoId = useRef(0);
 
+  // Mensagens do disparo "Somente texto". Moram aqui pelo mesmo motivo das
+  // artes prontas: clicar sem querer em outro modelo não apaga o que foi escrito.
+  // Começa com uma caixa vazia — é o que o gestor veio fazer.
+  const [textos, setTextos] = useState<string[]>([""]);
+
   // Ver o banco inteiro em vez de só o que o cliente pediu
   const [verTodos, setVerTodos] = useState(false);
   // Filtro do passo 3 — categoria ou "Recentes". Só faz sentido no modo "banco
@@ -1094,6 +1153,8 @@ function PassoCriativo({
   const modeloAtual = MODELOS.find((m) => m.id === modelo);
   /** Arte pronta: sem banco de imagens, sem preço, sem prévia de template. */
   const ehNovo = modelo === "novo";
+  /** Somente texto: sem imagem nenhuma — o gestor escreve as mensagens. */
+  const ehTexto = modelo === "texto";
   /** A cor que vai sair na arte: a do modelo, quando ele tem uma, senão a do
    *  seletor. Vale para a prévia, para o PNG e para o disparo. */
   const paletaEfetiva = modeloAtual?.paletaFixa ?? paleta;
@@ -1166,9 +1227,12 @@ function PassoCriativo({
    * aqui — arte pronta ou template montado —, e é só isso que o passo 4
    * conhece: ele não precisa saber de qual dos dois veio.
    */
-  const pecas: PecaEnvio[] = ehNovo
-    ? arquivos.map((a) => ({ tipo: "arquivo", nome: a.nome, dataUrl: a.dataUrl }))
-    : selecionados.map((p) => ({ tipo: "criativo", dados: dadosCriativo(p) }));
+  const pecas: PecaEnvio[] = ehTexto
+    // Caixa em branco não vira mensagem: é a que o gestor abriu e não usou.
+    ? textos.map((t) => t.trim()).filter(Boolean).map((texto) => ({ tipo: "texto", texto }))
+    : ehNovo
+      ? arquivos.map((a) => ({ tipo: "arquivo", nome: a.nome, dataUrl: a.dataUrl }))
+      : selecionados.map((p) => ({ tipo: "criativo", dados: dadosCriativo(p) }));
 
   /**
    * Baixa um PNG por criativo, do jeito que vai para o grupo.
@@ -1195,6 +1259,12 @@ function PassoCriativo({
 
   function abrirAgendamento() {
     if (!modelo)                 { toast.error("Escolha o modelo do criativo.");   return; }
+    // Somente texto: só precisa ter ao menos uma mensagem escrita.
+    if (ehTexto) {
+      if (pecas.length === 0)    { toast.error("Escreva ao menos uma mensagem.");  return; }
+      onAgendar();
+      return;
+    }
     // Arte pronta não passa por produto nem preço — só precisa ter arquivo.
     if (ehNovo) {
       if (arquivos.length === 0) { toast.error("Suba ao menos uma arte.");        return; }
@@ -1225,7 +1295,10 @@ function PassoCriativo({
           {/* Cor da arte. Fica aqui em cima, e não dentro de cada card, porque
               é uma escolha só: ela vale para o modelo que o gestor acabar
               escolhendo, e as miniaturas já mostram o resultado. */}
-          <SeletorPaleta paleta={paleta} onEscolher={setPaleta} travada={modeloAtual?.paletaFixa} />
+          {/* Texto não tem arte, então não tem cor para escolher */}
+          {!ehTexto && (
+            <SeletorPaleta paleta={paleta} onEscolher={setPaleta} travada={modeloAtual?.paletaFixa} />
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-5">
@@ -1257,6 +1330,37 @@ function PassoCriativo({
             </div>
             <p className="text-xs text-zinc-500 mt-1">
               Suba a imagem pronta — sem template, sem preço.
+            </p>
+          </button>
+
+          {/* Somente texto: link ou frase, sem imagem nenhuma. Fica ao lado da
+              arte pronta — os dois fogem dos templates. */}
+          <button
+            onClick={() => setModelo("texto")}
+            className={`rounded-2xl p-4 text-center transition border-2 border-dashed ${
+              ehTexto
+                ? "border-brand ring-2 ring-brand/20 bg-brand/5"
+                : "border-zinc-300 hover:border-zinc-400 hover:bg-zinc-50"
+            }`}
+          >
+            <div className="max-w-[190px] mx-auto aspect-[4/5] rounded-xl bg-[#e5ddd5] p-3 flex flex-col justify-center gap-2">
+              <div className="self-start max-w-[90%] bg-white rounded-lg px-2.5 py-1.5 shadow-sm text-left">
+                <p className="text-[10px] text-sky-700 underline break-all leading-snug">loja.com/oferta</p>
+              </div>
+              <div className="self-start max-w-[90%] bg-white rounded-lg px-2.5 py-1.5 shadow-sm text-left">
+                <p className="text-[10px] text-zinc-700 leading-snug">
+                  {pecas.length > 0 && ehTexto ? `${pecas.length} mensagem(ns)` : "Só texto, sem imagem"}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-center gap-1.5 mt-4">
+              {ehTexto ? <Check className="size-4 text-brand" /> : <Type className="size-4 text-zinc-400" />}
+              <span className={`text-sm font-semibold ${ehTexto ? "text-brand" : "text-zinc-700"}`}>
+                Somente texto
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 mt-1">
+              Links ou frases no grupo — sem imagem.
             </p>
           </button>
 
@@ -1323,8 +1427,11 @@ function PassoCriativo({
         />
       )}
 
+      {/* Somente texto: as mensagens tomam o lugar do banco de imagens */}
+      {ehTexto && <EditorTextos textos={textos} onChange={setTextos} />}
+
       {/* Banco de imagens */}
-      {!ehNovo && (
+      {!ehNovo && !ehTexto && (
       <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-zinc-100 flex items-center gap-3 flex-wrap">
           <div className="min-w-0 flex-1">
@@ -1584,7 +1691,9 @@ function PassoCriativo({
 
       <Rodape
         onVoltar={onVoltar}
-        info={pecas.length > 0 ? `${pecas.length} criativo(s)` : undefined}
+        info={pecas.length > 0
+          ? (ehTexto ? `${pecas.length} mensagem(ns)` : `${pecas.length} criativo(s)`)
+          : undefined}
         acao={
           <button
             onClick={abrirAgendamento}
@@ -1623,10 +1732,13 @@ function PassoCriativo({
           pecas={pecas}
           // Arte pronta não sai do catálogo: sem id de produto para registrar,
           // e por isso ela não alimenta o chip "Recentes" da próxima campanha.
-          produtos={ehNovo ? [] : selecionados.map((p) => ({ id: p.id, nome: p.nome }))}
+          // Texto também não.
+          produtos={ehNovo || ehTexto ? [] : selecionados.map((p) => ({ id: p.id, nome: p.nome }))}
           // Qual pedido esta campanha está atendendo. É o que faz o cliente
           // sair do "aguardando" na carteira assim que a campanha é criada.
-          solicitacaoId={ultima?.id ?? null}
+          // Mensagem de texto não atende a lista de produtos que o cliente
+          // mandou: o pedido continua na fila até virar campanha de criativo.
+          solicitacaoId={ehTexto ? null : (ultima?.id ?? null)}
           onFechar={onFecharAgendamento}
           onPronto={onAgendado}
         />
@@ -1746,6 +1858,95 @@ function UploadCriativos({
   );
 }
 
+/** Teto de uma mensagem do disparo de texto — o mesmo `MAX_CARACTERES_TEXTO` da API. */
+const MAX_CARACTERES_TEXTO = 4000;
+/** Teto de mensagens num disparo de texto — o mesmo `MAX_TEXTOS` da API. */
+const MAX_TEXTOS = 100;
+
+/**
+ * As mensagens do disparo "Somente texto" — é o que o modelo mostra no lugar
+ * do banco de imagens.
+ *
+ * Cada caixa é UMA mensagem, e cada mensagem sai sozinha no grupo, do jeito
+ * que foi escrita (link sozinho é o que faz o WhatsApp montar a prévia do
+ * site). Repetindo, sai uma por horário, nesta ordem.
+ */
+function EditorTextos({
+  textos, onChange,
+}: {
+  textos: string[];
+  onChange: (textos: string[]) => void;
+}) {
+  function trocar(i: number, valor: string) {
+    onChange(textos.map((t, j) => (j === i ? valor : t)));
+  }
+
+  function remover(i: number) {
+    const resto = textos.filter((_, j) => j !== i);
+    // Nunca fica sem caixa: o gestor está aqui para escrever.
+    onChange(resto.length > 0 ? resto : [""]);
+  }
+
+  return (
+    <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm p-5">
+      <p className="text-sm font-semibold text-zinc-900">Mensagens</p>
+      <p className="text-[11px] text-zinc-500 mt-0.5">
+        Escreva um link ou uma frase em cada caixa. Cada uma sai sozinha no grupo, do jeito que está aqui —
+        se a campanha repetir, sai uma por horário, nesta ordem. No WhatsApp, *texto* fica em negrito.
+      </p>
+
+      <ol className="mt-4 space-y-3">
+        {textos.map((t, i) => (
+          <li key={i} className="flex items-start gap-2">
+            <span className="mt-2.5 size-6 rounded-full bg-zinc-100 text-zinc-500 text-[11px] font-bold grid place-items-center shrink-0">
+              {i + 1}
+            </span>
+            <div className="flex-1 min-w-0">
+              <textarea
+                value={t}
+                onChange={(e) => trocar(i, e.target.value)}
+                rows={3}
+                maxLength={MAX_CARACTERES_TEXTO}
+                // Só a primeira caixa ganha foco sozinha — é a que abre vazia.
+                autoFocus={i === 0 && textos.length === 1 && !t}
+                placeholder={i === 0
+                  ? "Ex.: https://sualoja.com.br/ofertas"
+                  : "Ex.: 💊 Aproveite: frete grátis no bairro até sexta!"}
+                className="w-full p-3 rounded-lg border border-zinc-200 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-brand/30"
+              />
+              {t.length > MAX_CARACTERES_TEXTO * 0.9 && (
+                <p className="text-[10px] text-amber-600 mt-0.5">
+                  {t.length}/{MAX_CARACTERES_TEXTO} caracteres
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => remover(i)}
+              title="Tirar esta mensagem"
+              className="mt-2 size-7 rounded-lg grid place-items-center text-zinc-400 hover:bg-red-50 hover:text-red-600 transition shrink-0"
+            >
+              <Trash2 className="size-4" />
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <button
+        type="button"
+        onClick={() => onChange([...textos, ""])}
+        disabled={textos.length >= MAX_TEXTOS}
+        className="mt-3 flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-brand border border-brand/30 rounded-lg hover:bg-brand/5 disabled:opacity-50 transition"
+      >
+        <Plus className="size-4" /> Adicionar mensagem
+      </button>
+      {textos.length >= MAX_TEXTOS && (
+        <p className="text-[11px] text-zinc-400 mt-1.5">No máximo {MAX_TEXTOS} mensagens por campanha.</p>
+      )}
+    </div>
+  );
+}
+
 /** Chavinha de ligar/desligar (usada no "de/por"). */
 function Toggle({ ligado, onChange }: { ligado: boolean; onChange: () => void }) {
   return (
@@ -1854,7 +2055,9 @@ function rotuloDoCriativo(dados: CriativoDados): string {
  */
 type PecaEnvio =
   | { tipo: "criativo"; dados: CriativoDados }
-  | { tipo: "arquivo";  nome: string; dataUrl: string };
+  | { tipo: "arquivo";  nome: string; dataUrl: string }
+  /** Mensagem do disparo "Somente texto" — não vira imagem nunca. */
+  | { tipo: "texto";    texto: string };
 
 /**
  * Legenda daquela foto. Arte pronta não tem produto nem preço para anunciar —
@@ -1870,9 +2073,10 @@ function rotuloDaPeca(peca: PecaEnvio): string {
  * Criativo sem a foto do produto não sai: iria para o grupo com o quadro vazio.
  */
 function imagemDaPeca(peca: PecaEnvio): Promise<string> {
-  return peca.tipo === "criativo"
-    ? exportarCriativoPng(peca.dados, { exigirFoto: true })
-    : Promise.resolve(peca.dataUrl);
+  if (peca.tipo === "criativo") return exportarCriativoPng(peca.dados, { exigirFoto: true });
+  if (peca.tipo === "arquivo") return Promise.resolve(peca.dataUrl);
+  // Mensagem de texto vai como texto: chegar aqui é erro de quem chamou.
+  return Promise.reject(new Error("Mensagem de texto não vira imagem."));
 }
 
 /**
@@ -1953,6 +2157,18 @@ function ModalAgendamento({
   // nome da farmácia, e reaproveitar o texto da campanha anterior mandaria o
   // nome do cliente errado para o grupo.
   const [mensagem, setMensagem] = useState(() => mensagemDoModelo(modelo, farmacia, datas));
+
+  // Disparo "Somente texto": cada peça é uma mensagem pronta. Não existe
+  // legenda nem cabeçalho — o campo "Mensagem que vai com a oferta" some.
+  const soTexto = modelo === "texto";
+  const textos = useMemo(
+    () => pecas.flatMap((p) => (p.tipo === "texto" ? [p.texto] : [])),
+    [pecas],
+  );
+  const conteudo = soTexto ? "texto" : "criativo";
+  /** "os produtos" ou "as mensagens" — com o artigo, que muda o gênero da frase. */
+  const osItens = soTexto ? "as mensagens" : "os produtos";
+
   const [repete, setRepete] = useState(false);
   // Envio único: um campo só (data + hora). Repetido: janela com início e fim.
   const [envioEm, setEnvioEm] = useState(proximaHoraISO());
@@ -2121,6 +2337,42 @@ function ModalAgendamento({
 
     setEnviando(true);
     setProgresso(0);
+
+    // Somente texto: nada a rasterizar nem comprimir — as mensagens vão como
+    // estão. Mesmas regras de horário, repetição, término e trava de grupo.
+    if (soTexto) {
+      try {
+        await criarDisparo({
+          titulo:        `Mensagens — ${nomeVisivel(farmacia)}`,
+          // Vazio de propósito: cada mensagem já é o balão inteiro, e a API
+          // recusa cabeçalho junto com os textos.
+          mensagem:      "",
+          textos,
+          produtos:      [],
+          grupos:        grupos.map((g) => ({ jid: g.jid, nome: g.nome })),
+          quando:        "agendado",
+          agendado_para: new Date(quandoISO).toISOString(),
+          repetir:       repete ? FREQUENCIA : "nunca",
+          horarios:      preset ? horariosOrdenados : undefined,
+          repetir_ate:   repete ? new Date(`${dataFim}T23:59:59`).toISOString() : null,
+          repetir_produtos: repete && repetirProdutos,
+          permitir_fim_de_semana: permitirFimDeSemana,
+          timezone:      "America/Sao_Paulo",
+          farmacia_id:   farmacia.id,
+          solicitacao_id: solicitacaoId,
+          instance:      conexao,
+          confirmar_grupo_de_outro_cliente: cienteEstranhos,
+        });
+        toast.success("Campanha agendada!");
+        onPronto();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Erro ao agendar a campanha.");
+      } finally {
+        setEnviando(false);
+      }
+      return;
+    }
+
     try {
       // Uma imagem por peça, comprimida para caber no limite da Evolution. O
       // criativo de template é rasterizado agora; a arte pronta já é imagem e
@@ -2197,7 +2449,9 @@ function ModalAgendamento({
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-zinc-900 leading-tight">Agendamento</h2>
             <p className="text-sm text-zinc-500">
-              {pecas.length} criativo(s) de {nomeVisivel(farmacia)}.
+              {soTexto
+                ? `${pecas.length} mensagem(ns) de texto para ${nomeVisivel(farmacia)}.`
+                : `${pecas.length} criativo(s) de ${nomeVisivel(farmacia)}.`}
             </p>
           </div>
           <button
@@ -2262,9 +2516,13 @@ function ModalAgendamento({
             </div>
           )}
 
+          {/* Somente texto: no lugar da legenda, o que vai chegar no grupo. */}
+          {soTexto && <PreviaTextos textos={textos} repete={repete} />}
+
           {/* Mensagem que acompanha a foto. Fica aqui em cima, antes de data e
               hora: é conteúdo, e é a última chance de revisar o que o cliente
               vai ler. */}
+          {!soTexto && (
           <div>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="mensagem-grupo" className="text-sm font-medium text-zinc-700 flex items-center gap-1.5">
@@ -2324,6 +2582,7 @@ function ModalAgendamento({
               </div>
             )}
           </div>
+          )}
 
           {/* Repetição */}
           <div>
@@ -2351,10 +2610,10 @@ function ModalAgendamento({
 
             {/* Repetindo, o disparo não manda a lista toda de uma vez — o gestor
                 precisa saber disso aqui, senão estranha "só saíram 3". */}
-            {repete && pecas.length > PRODUTOS_POR_ENVIO && (
+            {repete && pecas.length > porEnvioDe(conteudo) && (
               <p className="text-xs text-zinc-500 mt-2">
                 {descreverRodizio(
-                  pecas.length, true, preset ? horariosOrdenados.length : 1, repetirProdutos,
+                  pecas.length, true, preset ? horariosOrdenados.length : 1, repetirProdutos, conteudo,
                 )}.
               </p>
             )}
@@ -2485,7 +2744,8 @@ function ModalAgendamento({
                 </p>
               </div>
 
-              {/* Troca a condição de parada da campanha */}
+              {/* Troca a condição de parada da campanha. No texto, a mesma
+                  chave — só o nome muda: "Repetir as mensagens?". */}
               <label className="flex items-start gap-2.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -2495,12 +2755,12 @@ function ModalAgendamento({
                 />
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-zinc-700">
-                    Repetir os produtos?
+                    Repetir {osItens}?
                   </span>
                   <span className="block text-xs text-zinc-500 mt-0.5">
                     {repetirProdutos
-                      ? "Ligado: quando os produtos acabarem, a lista recomeça do início. Só a data de término encerra a campanha."
-                      : "Desligado: a campanha termina quando os produtos acabarem, ou na data de término — o que vier primeiro."}
+                      ? `Ligado: quando ${osItens} acabarem, a lista recomeça do início. Só a data de término encerra a campanha.`
+                      : `Desligado: a campanha termina quando ${osItens} acabarem, ou na data de término — o que vier primeiro.`}
                   </span>
                 </span>
               </label>
@@ -2555,11 +2815,48 @@ function ModalAgendamento({
             className="bg-brand hover:bg-brand/90 disabled:opacity-60 text-white font-semibold px-5 py-2 rounded-lg flex items-center gap-2 transition shadow-sm"
           >
             {enviando
-              ? <><Loader2 className="size-4 animate-spin" /> Preparando imagens ({progresso}/{pecas.length})...</>
+              ? (soTexto
+                  ? <><Loader2 className="size-4 animate-spin" /> Agendando...</>
+                  : <><Loader2 className="size-4 animate-spin" /> Preparando imagens ({progresso}/{pecas.length})...</>)
               : <><CalendarClock className="size-4" /> Agendar campanha</>}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Prévia do disparo "Somente texto" no agendamento: as mensagens como vão
+ * chegar no grupo, uma por balão. É a última chance de revisar o que o cliente
+ * vai ler — e o link errado é o tipo de coisa que só aparece aqui.
+ */
+function PreviaTextos({ textos, repete }: { textos: string[]; repete: boolean }) {
+  const visiveis = textos.slice(0, 3);
+  return (
+    <div>
+      <p className="text-sm font-medium text-zinc-700 flex items-center gap-1.5">
+        <MessageSquareText className="size-4 text-zinc-400" />
+        O que vai chegar no grupo
+      </p>
+      <div className="mt-2 rounded-xl bg-[#e5ddd5] p-2.5 space-y-1.5 max-h-60 overflow-y-auto">
+        {visiveis.map((t, i) => (
+          <div key={i} className="bg-white rounded-lg px-3 py-2 shadow-sm max-w-[90%]">
+            <p className="text-xs text-zinc-800 whitespace-pre-wrap break-words">{t}</p>
+          </div>
+        ))}
+        {textos.length > visiveis.length && (
+          <p className="text-[10px] text-zinc-500">
+            … e mais {textos.length - visiveis.length} mensagem(ns).
+          </p>
+        )}
+      </div>
+      <p className="text-[11px] text-zinc-400 mt-1.5">
+        Cada mensagem é um balão separado, do jeito que você escreveu.
+        {textos.length > 1 && (repete
+          ? " Repetindo, sai UMA por horário marcado, nesta ordem."
+          : " No envio único, saem todas juntas, nesta ordem.")}
+      </p>
     </div>
   );
 }
@@ -2620,6 +2917,8 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
   const queryClient = useQueryClient();
   // Disparo aberto no modal de acompanhamento (null = nenhum).
   const [detalheId, setDetalheId] = useState<number | null>(null);
+  const [busca, setBusca] = useState("");
+  const [statusFiltro, setStatusFiltro] = useState<"todos" | "agendado" | "enviado" | "erro" | "cancelado">("todos");
   const { data: disparos = [], isLoading, refetch, isFetching } = useQuery({
     queryKey: ["disparos"],
     queryFn: getDisparos,
@@ -2652,18 +2951,39 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
     [disparos],
   );
 
+  const porGestor = useMemo(
+    () => (gestorFiltro === "todos" ? disparos : disparos.filter((d) => d.gestor === gestorFiltro)),
+    [disparos, gestorFiltro],
+  );
+
+  const contagens = useMemo(() => ({
+    total: porGestor.length,
+    agendado: porGestor.filter((d) => d.status === "agendado").length,
+    enviado: porGestor.filter((d) => d.status === "enviado").length,
+    erro: porGestor.filter((d) => d.status === "erro").length,
+    cancelado: porGestor.filter((d) => d.status === "cancelado").length,
+  }), [porGestor]);
+
   // Agendados primeiro — é o que ainda dá para mexer; depois o histórico.
-  const { agendados, historico } = useMemo(() => {
-    const visiveis = gestorFiltro === "todos" ? disparos : disparos.filter((d) => d.gestor === gestorFiltro);
+  const { agendados, historico, totalVisiveis } = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    const visiveis = porGestor
+      .filter((d) => (statusFiltro === "todos" ? true : d.status === statusFiltro))
+      .filter((d) =>
+        !termo
+        || d.titulo.toLowerCase().includes(termo)
+        || (d.gestor ?? "").toLowerCase().includes(termo),
+      );
     return {
       agendados: visiveis.filter((d) => d.status === "agendado"),
       historico: visiveis.filter((d) => d.status !== "agendado"),
+      totalVisiveis: visiveis.length,
     };
-  }, [disparos, gestorFiltro]);
+  }, [porGestor, statusFiltro, busca]);
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-16 text-zinc-400 text-sm">
+      <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm py-16 flex items-center justify-center gap-2 text-zinc-400 text-sm">
         <Loader2 className="size-4 animate-spin" /> Carregando disparos...
       </div>
     );
@@ -2671,17 +2991,19 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
 
   if (disparos.length === 0) {
     return (
-      <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm py-16 flex flex-col items-center gap-3 text-center">
-        <Users className="size-10 text-zinc-200" />
+      <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm py-16 flex flex-col items-center gap-3 text-center px-6">
+        <div className="size-12 rounded-2xl bg-zinc-100 text-zinc-400 grid place-items-center">
+          <History className="size-6" />
+        </div>
         <div>
           <p className="text-sm font-semibold text-zinc-800">Nenhum disparo ainda</p>
-          <p className="text-sm text-zinc-500 mt-0.5">
-            Escolha uma farmácia e envie as ofertas para os grupos dela.
+          <p className="text-sm text-zinc-500 mt-0.5 max-w-sm">
+            Monte uma campanha em Ofertas dos clientes ou escolha uma farmácia para enviar aos grupos.
           </p>
         </div>
         <button
           onClick={onNovo}
-          className="mt-1 flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-brand text-white rounded-lg hover:bg-brand/90 transition"
+          className="mt-1 flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-brand text-white rounded-xl hover:bg-brand/90 shadow-sm transition"
         >
           <Send className="size-4" /> Novo disparo
         </button>
@@ -2691,28 +3013,190 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-end gap-2">
-        {admin && gestoresDosDisparos.length > 0 && (
-          <select
-            value={gestorFiltro}
-            onChange={(e) => setGestorFiltro(e.target.value)}
-            className="px-3 py-2 text-sm text-zinc-700 border border-zinc-200 rounded-lg bg-white"
-            aria-label="Filtrar por gestor"
-          >
-            <option value="todos">Todos os gestores</option>
-            {gestoresDosDisparos.map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>
-        )}
+      {/* KPIs clicáveis do histórico */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
-          onClick={() => refetch()}
-          className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-zinc-600 border border-zinc-200 rounded-lg hover:bg-zinc-50 transition"
+          type="button"
+          onClick={() => setStatusFiltro((s) => (s === "agendado" ? "todos" : "agendado"))}
+          className={`text-left bg-white rounded-2xl p-4 ring-1 transition-all shadow-sm hover:shadow-md ${
+            statusFiltro === "agendado" ? "ring-2 ring-blue-500 bg-blue-50/20" : "ring-black/5"
+          }`}
         >
-          <RefreshCw className={`size-4 ${isFetching ? "animate-spin" : ""}`} /> Atualizar
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Agendados</span>
+            <span className="size-8 rounded-xl bg-blue-50 text-blue-600 grid place-items-center">
+              <CalendarClock className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {contagens.agendado}
+            </span>
+            {contagens.agendado > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-blue-200/70">
+                na fila
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">Campanhas programadas</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFiltro((s) => (s === "enviado" ? "todos" : "enviado"))}
+          className={`text-left bg-white rounded-2xl p-4 ring-1 transition-all shadow-sm hover:shadow-md ${
+            statusFiltro === "enviado" ? "ring-2 ring-emerald-500 bg-emerald-50/20" : "ring-black/5"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Enviados</span>
+            <span className="size-8 rounded-xl bg-emerald-50 text-emerald-600 grid place-items-center">
+              <CheckCircle2 className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {contagens.enviado}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">Concluídos com sucesso</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFiltro((s) => (s === "erro" ? "todos" : "erro"))}
+          className={`text-left bg-white rounded-2xl p-4 ring-1 transition-all shadow-sm hover:shadow-md ${
+            statusFiltro === "erro" ? "ring-2 ring-red-500 bg-red-50/20" : "ring-black/5"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Com erro</span>
+            <span className={`size-8 rounded-xl grid place-items-center ${
+              contagens.erro > 0 ? "bg-red-50 text-red-600" : "bg-zinc-100 text-zinc-400"
+            }`}>
+              <AlertCircle className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2">
+            <span className={`text-2xl font-extrabold tracking-tight tabular-nums ${
+              contagens.erro > 0 ? "text-red-600" : "text-zinc-900"
+            }`}>
+              {contagens.erro}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">
+            {contagens.erro > 0 ? "Clique para revisar falhas" : "Nenhuma falha registrada"}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFiltro("todos")}
+          className="text-left bg-white rounded-2xl p-4 ring-1 ring-black/5 shadow-sm hover:shadow-md transition-all"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Total de disparos</span>
+            <span className="size-8 rounded-xl bg-brand/10 text-brand grid place-items-center">
+              <History className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {contagens.total}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">Ver todo o histórico</p>
         </button>
       </div>
 
+      {/* Barra de filtros + busca + gestor + atualizar */}
+      <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm p-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 bg-zinc-100/90 p-1 rounded-xl overflow-x-auto">
+          {([
+            { v: "todos",     l: "Todos",      n: contagens.total },
+            { v: "agendado",  l: "Agendados",  n: contagens.agendado },
+            { v: "enviado",   l: "Enviados",   n: contagens.enviado },
+            { v: "erro",      l: "Erros",      n: contagens.erro },
+            { v: "cancelado", l: "Cancelados", n: contagens.cancelado },
+          ] as const).map((f) => {
+            const ativo = statusFiltro === f.v;
+            return (
+              <button
+                key={f.v}
+                onClick={() => setStatusFiltro(f.v)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg whitespace-nowrap transition-all ${
+                  ativo
+                    ? "bg-white text-zinc-900 shadow-sm ring-1 ring-black/5"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                <span>{f.l}</span>
+                <span className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                  ativo ? "bg-zinc-100 text-zinc-800" : "bg-zinc-200/70 text-zinc-600"
+                }`}>
+                  {f.n}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap flex-1 sm:flex-initial justify-end">
+          <div className="flex items-center gap-2 px-3.5 py-2 bg-zinc-50 border border-zinc-200/90 rounded-xl flex-1 sm:w-56 focus-within:bg-white focus-within:border-brand/40 focus-within:ring-2 focus-within:ring-brand/15 transition">
+            <Search className="size-4 text-zinc-400 shrink-0" />
+            <input
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar campanha..."
+              className="bg-transparent outline-none text-sm flex-1 min-w-0 placeholder:text-zinc-400"
+            />
+            {busca && (
+              <button onClick={() => setBusca("")} className="text-zinc-400 hover:text-zinc-700">
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+
+          {admin && gestoresDosDisparos.length > 0 && (
+            <select
+              value={gestorFiltro}
+              onChange={(e) => setGestorFiltro(e.target.value)}
+              className="px-3 py-2 text-sm text-zinc-700 border border-zinc-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand/20"
+              aria-label="Filtrar por gestor"
+            >
+              <option value="todos">Todos os gestores</option>
+              {gestoresDosDisparos.map((g) => <option key={g} value={g}>{g}</option>)}
+            </select>
+          )}
+
+          <button
+            onClick={() => refetch()}
+            className="flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-zinc-700 bg-white border border-zinc-200 rounded-xl hover:bg-zinc-50 transition shrink-0"
+          >
+            <RefreshCw className={`size-4 ${isFetching ? "animate-spin text-brand" : ""}`} />
+            <span className="hidden sm:inline">Atualizar</span>
+          </button>
+        </div>
+      </div>
+
+      {totalVisiveis === 0 && (
+        <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm py-14 px-6 flex flex-col items-center text-center gap-2">
+          <Search className="size-8 text-zinc-200" />
+          <p className="text-sm font-semibold text-zinc-800">Nenhum disparo encontrado</p>
+          <p className="text-xs text-zinc-500">
+            Ajuste os filtros ou a busca para visualizar outras campanhas.
+          </p>
+          <button
+            onClick={() => { setBusca(""); setStatusFiltro("todos"); setGestorFiltro("todos"); }}
+            className="mt-1 px-3.5 py-1.5 text-xs font-semibold text-brand bg-brand/8 hover:bg-brand/15 rounded-lg transition"
+          >
+            Limpar filtros
+          </button>
+        </div>
+      )}
+
       {agendados.length > 0 && (
-        <Secao titulo="Agendados" contagem={agendados.length}>
+        <Secao titulo="Agendados" contagem={agendados.length} destaque="blue">
           {agendados.map((d) => (
             <LinhaDisparo
               key={d.id}
@@ -2727,7 +3211,7 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
       )}
 
       {historico.length > 0 && (
-        <Secao titulo="Histórico" contagem={historico.length}>
+        <Secao titulo="Histórico" contagem={historico.length} destaque="slate">
           {historico.map((d) => (
             <LinhaDisparo key={d.id} disparo={d} mostrarGestor={admin} onAbrir={() => setDetalheId(d.id)} />
           ))}
@@ -2754,14 +3238,33 @@ function AbaHistorico({ onNovo }: { onNovo: () => void }) {
   );
 }
 
-function Secao({ titulo, contagem, children }: { titulo: string; contagem: number; children: React.ReactNode }) {
+function Secao({
+  titulo, contagem, destaque = "slate", children,
+}: {
+  titulo: string;
+  contagem: number;
+  destaque?: "blue" | "slate";
+  children: React.ReactNode;
+}) {
   return (
-    <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm overflow-hidden">
-      <div className="px-5 py-3.5 border-b border-zinc-100 flex items-center gap-2">
-        <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">{titulo}</p>
-        <span className="text-[11px] font-semibold text-zinc-400">({contagem})</span>
+    <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm overflow-hidden">
+      <div className="px-5 py-3.5 border-b border-zinc-100 bg-zinc-50/50 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span className={`size-2 rounded-full ${destaque === "blue" ? "bg-blue-500" : "bg-zinc-400"}`} />
+          <p className="text-xs font-bold text-zinc-700 uppercase tracking-wider">{titulo}</p>
+          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ring-1 tabular-nums ${
+            destaque === "blue"
+              ? "bg-blue-50 text-blue-700 ring-blue-200/80"
+              : "bg-zinc-100 text-zinc-600 ring-zinc-200"
+          }`}>
+            {contagem}
+          </span>
+        </div>
+        <p className="text-[11px] text-zinc-400 hidden sm:block">
+          Clique em uma campanha para acompanhar os envios
+        </p>
       </div>
-      <div className="divide-y divide-zinc-50">{children}</div>
+      <div className="divide-y divide-zinc-100">{children}</div>
     </div>
   );
 }
@@ -2864,9 +3367,9 @@ function TimelineDisparo({ disparo }: { disparo: DisparoDetalhe }) {
 /** Um dado do resumo do disparo. */
 function Dado({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
   return (
-    <div>
+    <div className="rounded-xl bg-zinc-50/80 border border-zinc-100 px-3.5 py-2.5">
       <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">{rotulo}</p>
-      <div className="text-sm text-zinc-800 mt-0.5">{children}</div>
+      <div className="text-sm font-medium text-zinc-800 mt-0.5">{children}</div>
     </div>
   );
 }
@@ -2900,7 +3403,9 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
     onSuccess: (r) => {
       queryClient.invalidateQueries({ queryKey: ["disparo", disparoId] });
       queryClient.invalidateQueries({ queryKey: ["disparos"] });
-      const nome = r.rotulo ?? `Arte pronta ${r.indice + 1}`;
+      // Mensagem de texto pode ser longa: o aviso mostra só o começo.
+      const bruto = r.rotulo ?? `Arte pronta ${r.indice + 1}`;
+      const nome = bruto.length > 60 ? `${bruto.slice(0, 57)}…` : bruto;
       toast.success(
         r.pausado ? `"${nome}" pausado — não sai até você reativar.` : `"${nome}" reativado — voltou para a fila.`,
         {
@@ -2923,6 +3428,11 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
   const { sairam: jaSairam, faltam, pausados, total } = resumoDaLista(produtos);
   // Envio único manda a lista inteira de uma vez: não há fila a acompanhar.
   const temRodizio = !!d && d.repetir !== "nunca" && total > 0;
+  // Disparo "Somente texto": a lista é de mensagens, e a tela fala delas.
+  const soTexto = d?.conteudo === "texto";
+  // Com artigo e concordância: "as mensagens… pausadas", "os produtos… pausados".
+  const osItens = soTexto ? "as mensagens" : "os produtos";
+  const itensPausados = soTexto ? "mensagens pausadas" : "produtos pausados";
   const ativa = d?.status === "agendado" || d?.status === "enviando";
   const algumPausavel = produtos.some((p) => p.podePausar || p.podeReativar);
 
@@ -2998,7 +3508,7 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
                     </>
                   ) : (
                     <span className="text-zinc-500">
-                      Sem data — termina quando os produtos acabarem.
+                      Sem data — termina quando {osItens} acabarem.
                     </span>
                   )}
                 </Dado>
@@ -3025,7 +3535,7 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
                 <div>
                   <div className="flex items-baseline justify-between gap-2">
                     <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
-                      Produtos da lista
+                      {soTexto ? "Mensagens da lista" : "Produtos da lista"}
                     </p>
                     <p className="text-xs text-zinc-500">
                       <strong className="text-zinc-800">{jaSairam}</strong> de {total} já postado(s)
@@ -3045,7 +3555,7 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
                       : faltam > 0
                         ? `Quando os ${faltam} que faltam saírem, a campanha se encerra sozinha.`
                         : pausados > 0 && ativa
-                          ? `Só restam produtos pausados: nada sai até você reativar um deles (ou cancelar a campanha).`
+                          ? `Só restam ${itensPausados}: nada sai até você reativar ${soTexto ? "uma delas" : "um deles"} (ou cancelar a campanha).`
                           : `A lista acabou — a campanha está encerrada.`}
                   </p>
                 </div>
@@ -3059,7 +3569,9 @@ function ModalDisparo({ disparoId, onFechar }: { disparoId: number; onFechar: ()
                   </p>
                   {ativa && algumPausavel && (
                     <p className="text-[11px] text-zinc-500 mb-2">
-                      Produto sem estoque ou com preço mudado? Pause só ele — a campanha continua com os outros.
+                      {soTexto
+                        ? "Mensagem que não vale mais? Pause só ela — a campanha continua com as outras."
+                        : "Produto sem estoque ou com preço mudado? Pause só ele — a campanha continua com os outros."}
                       {d.status === "enviando" && temRodizio && " A postagem que está saindo agora já foi montada; a pausa vale a partir da próxima."}
                     </p>
                   )}
@@ -3177,6 +3689,11 @@ function LinhaProdutoCampanha({
   );
 }
 
+/** "3 criativo(s)" ou "3 mensagem(ns)" — o que a lista do disparo carrega. */
+function contagemItens(d: { total_midias: number; conteudo?: string }): string {
+  return d.conteudo === "texto" ? `${d.total_midias} mensagem(ns)` : `${d.total_midias} criativo(s)`;
+}
+
 /**
  * Confirmação de cancelamento, NOMEANDO a campanha.
  *
@@ -3234,7 +3751,7 @@ function ModalConfirmarCancelamento({
         <div className="mx-6 mb-5 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3">
           <p className="text-sm font-semibold text-zinc-900 break-words">{disparo.titulo}</p>
           <p className="text-xs text-zinc-600 mt-1">
-            {disparo.total_grupos} grupo(s) · {disparo.total_midias} criativo(s)
+            {disparo.total_grupos} grupo(s) · {contagemItens(disparo)}
             {repeticao && ` · repete ${repeticao}`}
           </p>
           {disparo.proximo_envio && (
@@ -3248,14 +3765,16 @@ function ModalConfirmarCancelamento({
           <div className="mx-6 mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-center gap-3">
             <PauseCircle className="size-5 text-amber-600 shrink-0" />
             <p className="text-xs text-amber-900 flex-1">
-              É só um produto que acabou o estoque ou mudou de preço? Pause só ele — a campanha continua com os outros.
+              {disparo.conteudo === "texto"
+                ? "É só uma mensagem que não vale mais? Pause só ela — a campanha continua com as outras."
+                : "É só um produto que acabou o estoque ou mudou de preço? Pause só ele — a campanha continua com os outros."}
             </p>
             <button
               onClick={onPausarProduto}
               disabled={cancelando}
               className="shrink-0 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-white border border-amber-300 rounded-lg hover:bg-amber-100 disabled:opacity-50 transition"
             >
-              Pausar um produto
+              {disparo.conteudo === "texto" ? "Pausar uma mensagem" : "Pausar um produto"}
             </button>
           </div>
         )}
@@ -3297,52 +3816,99 @@ function LinhaDisparo({
   };
   const Icone = chip.icone;
   const repeticao = REPETICAO_ROTULO[disparo.repetir] ?? "";
+  const iconBoxCls =
+    disparo.status === "agendado" ? "bg-blue-50 text-blue-600 ring-1 ring-blue-200/70" :
+    disparo.status === "enviando" ? "bg-amber-50 text-amber-600 ring-1 ring-amber-200/70" :
+    disparo.status === "enviado"  ? "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70" :
+    disparo.status === "erro"     ? "bg-red-50 text-red-600 ring-1 ring-red-200/70" :
+                                    "bg-zinc-100 text-zinc-500";
 
   return (
-    <div>
-      <div className="px-5 py-4 flex items-center gap-4">
+    <div className="hover:bg-zinc-50/70 transition-colors">
+      <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-4">
         {/* A linha inteira abre o acompanhamento — o gestor clica no nome do
             cliente, que é onde a mão vai naturalmente. */}
         <button
           onClick={onAbrir}
-          className="min-w-0 flex-1 flex items-center gap-2 text-left group"
+          className="min-w-0 flex-1 flex items-start sm:items-center gap-3.5 text-left group"
         >
-          <ChevronRight className="size-4 text-zinc-400 shrink-0 group-hover:text-zinc-600 transition-colors" />
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold text-zinc-900 truncate group-hover:text-brand transition-colors">
-              {disparo.titulo}
-            </span>
-            <span className="block text-[11px] text-zinc-500 mt-0.5">
-              {disparo.total_grupos} grupo(s) · {disparo.total_midias} criativo(s)
-              {!!disparo.total_pausados && (disparo.status === "agendado" || disparo.status === "enviando") && (
-                <span className="text-amber-700 font-medium"> · {disparo.total_pausados} pausado(s)</span>
+          <span className={`size-10 rounded-xl grid place-items-center shrink-0 ${iconBoxCls}`}>
+            <Icone className={`size-4 ${disparo.status === "enviando" ? "animate-spin" : ""}`} />
+          </span>
+
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-zinc-900 truncate group-hover:text-brand transition-colors">
+                {disparo.titulo}
+              </span>
+              {disparo.conteudo === "texto" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                  <MessageSquareText className="size-2.5" /> Só texto
+                </span>
               )}
-              {disparo.status === "agendado"
-                ? ` · próximo envio ${fmtData(disparo.proximo_envio ?? disparo.agendado_para)}`
-                : ` · ${fmtData(disparo.ultimo_envio ?? disparo.criado_em)}`}
-              {repeticao && ` · repete ${repeticao}`}
+              {repeticao && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200/70">
+                  <Repeat className="size-2.5" /> {repeticao}
+                </span>
+              )}
+              {!!disparo.total_pausados && (disparo.status === "agendado" || disparo.status === "enviando") && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200/70">
+                  <PauseCircle className="size-2.5" /> {disparo.total_pausados} pausado(s)
+                </span>
+              )}
+            </span>
+
+            <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+              <span className="inline-flex items-center gap-1">
+                <Users className="size-3 text-zinc-400" />
+                {disparo.total_grupos} grupo(s)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Layers className="size-3 text-zinc-400" />
+                {contagemItens(disparo)}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="size-3 text-zinc-400" />
+                {disparo.status === "agendado"
+                  ? `Próximo envio ${fmtData(disparo.proximo_envio ?? disparo.agendado_para)}`
+                  : fmtData(disparo.ultimo_envio ?? disparo.criado_em)}
+              </span>
               {mostrarGestor && disparo.gestor && (
-                <> · por <strong className="font-semibold text-zinc-700">{disparo.gestor}</strong></>
+                <span className="inline-flex items-center gap-1">
+                  <User className="size-3 text-zinc-400" />
+                  <strong className="font-semibold text-zinc-700">{disparo.gestor}</strong>
+                </span>
               )}
             </span>
           </span>
         </button>
 
-        <span className={`shrink-0 flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ring-1 ${chip.classe}`}>
-          <Icone className={`size-3.5 ${disparo.status === "enviando" ? "animate-spin" : ""}`} />
-          {chip.rotulo}
-        </span>
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-13 sm:pl-0">
+          <span className={`shrink-0 flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ring-1 ${chip.classe}`}>
+            <Icone className={`size-3.5 ${disparo.status === "enviando" ? "animate-spin" : ""}`} />
+            {chip.rotulo}
+          </span>
 
-        {onCancelar && (
+          {onCancelar && (
+            <button
+              onClick={onCancelar}
+              disabled={cancelando}
+              className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-600 bg-white border border-zinc-200 rounded-xl hover:border-red-300 hover:bg-red-50/50 hover:text-red-600 disabled:opacity-50 transition"
+            >
+              {cancelando ? <Loader2 className="size-3.5 animate-spin" /> : <Ban className="size-3.5" />}
+              Cancelar
+            </button>
+          )}
+
           <button
-            onClick={onCancelar}
-            disabled={cancelando}
-            className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-600 border border-zinc-200 rounded-lg hover:border-red-300 hover:text-red-600 disabled:opacity-50 transition"
+            type="button"
+            onClick={onAbrir}
+            title="Acompanhar disparo"
+            className="size-8 rounded-xl grid place-items-center text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition"
           >
-            {cancelando ? <Loader2 className="size-3.5 animate-spin" /> : <Ban className="size-3.5" />}
-            Cancelar
+            <ChevronRight className="size-4" />
           </button>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -3400,9 +3966,11 @@ function prioridade(c: ClienteCarteira): number {
 }
 
 function AbaClientes({
-  carteira, onMontar,
+  carteira, carregando, atualizando, onMontar,
 }: {
   carteira: ClienteCarteira[];
+  carregando?: boolean;
+  atualizando?: boolean;
   onMontar: (c: ClienteCarteira) => void;
 }) {
   const queryClient = useQueryClient();
@@ -3440,6 +4008,7 @@ function AbaClientes({
   // ou se o cliente nunca respondeu.
   const montados = carteira.filter((c) => !c.respondeu && c.ultima_solicitacao);
   const rodando = carteira.filter(automacaoRodando);
+  const pctRespondido = carteira.length ? Math.round((responderam.length / carteira.length) * 100) : 0;
 
   /** Copia o link daquele cliente. Cada farmácia tem o seu. */
   function copiarLink(c: ClienteCarteira) {
@@ -3462,205 +4031,267 @@ function AbaClientes({
         : true)
       .filter((c) =>
         (c.farmacia_visivel ?? c.farmacia).toLowerCase().includes(termo)
-        || c.farmacia.toLowerCase().includes(termo))
+        || c.farmacia.toLowerCase().includes(termo)
+        || (c.solicitacao?.enviado_por ?? "").toLowerCase().includes(termo))
       // Quem respondeu primeiro — é onde o gestor consegue agir. Depois vêm
       // os já montados (só de consulta), e por último quem nunca enviou nada.
       .sort((a, b) => prioridade(b) - prioridade(a)
         || a.farmacia.localeCompare(b.farmacia, "pt-BR"));
   }, [carteira, busca, filtro]);
 
+  const esperandoRows = useMemo(() => rows.filter((c) => c.respondeu), [rows]);
+  const montadosRows = useMemo(() => rows.filter((c) => !c.respondeu && !!c.ultima_solicitacao), [rows]);
+  const aguardandoRows = useMemo(() => rows.filter((c) => !c.respondeu && !c.ultima_solicitacao), [rows]);
+
   return (
-    <div className="space-y-4">
-      {/* Placar */}
-      <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm p-5">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex-1">
-            <p className="text-sm text-zinc-700">
-              <strong className="text-zinc-900 text-lg">{responderam.length}</strong>
-              {" "}de <strong className="text-zinc-900">{carteira.length}</strong> clientes com lista esperando você
-            </p>
-            {montados.length > 0 && (
-              <p className="text-xs text-zinc-500 mt-0.5">
-                {montados.length} já com campanha montada — saem daqui até o cliente mandar a lista nova.
-              </p>
-            )}
-            <div className="mt-2 h-2 rounded-full bg-zinc-100 overflow-hidden max-w-md">
-              <div
-                className="h-full bg-emerald-500 transition-all"
-                style={{ width: `${carteira.length ? (responderam.length / carteira.length) * 100 : 0}%` }}
-              />
-            </div>
+    <div className="space-y-5">
+      {/* KPIs clicáveis da carteira */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setFiltro((f) => (f === "link" ? "geral" : "link"))}
+          className={`group text-left bg-white rounded-2xl p-4 ring-1 transition-all shadow-sm hover:shadow-md ${
+            filtro === "link" ? "ring-2 ring-emerald-500 bg-emerald-50/20" : "ring-black/5"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Esperando você</span>
+            <span className="size-8 rounded-xl bg-emerald-50 text-emerald-600 grid place-items-center">
+              <Inbox className="size-4" />
+            </span>
           </div>
-          <button
-            onClick={() => queryClient.invalidateQueries({ queryKey: ["ofertas-carteira"] })}
-            className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-zinc-600 border border-zinc-200 rounded-lg hover:bg-zinc-50 transition shrink-0"
-          >
-            <RefreshCw className="size-4" /> Atualizar
-          </button>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {responderam.length}
+            </span>
+            <span className="text-xs text-zinc-400">de {carteira.length}</span>
+          </div>
+          <div className="mt-2.5 h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${pctRespondido}%` }}
+            />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltro((f) => (f === "automacao" ? "geral" : "automacao"))}
+          className={`group text-left bg-white rounded-2xl p-4 ring-1 transition-all shadow-sm hover:shadow-md ${
+            filtro === "automacao" ? "ring-2 ring-blue-500 bg-blue-50/20" : "ring-black/5"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Automação rodando</span>
+            <span className="size-8 rounded-xl bg-blue-50 text-blue-600 grid place-items-center">
+              <CalendarClock className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {rodando.length}
+            </span>
+            {rodando.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-blue-200/70">
+                <span className="size-1.5 rounded-full bg-blue-500 animate-pulse" />
+                ativas
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">Campanhas agendadas ou saindo</p>
+        </button>
+
+        <div className="bg-white rounded-2xl p-4 ring-1 ring-black/5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Campanha montada</span>
+            <span className="size-8 rounded-xl bg-zinc-100 text-zinc-600 grid place-items-center">
+              <CheckCircle2 className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {montados.length}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">Aguardando próxima lista</p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setFiltro("geral")}
+          className="text-left bg-white rounded-2xl p-4 ring-1 ring-black/5 shadow-sm hover:shadow-md transition-all"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-500">Clientes na carteira</span>
+            <span className="size-8 rounded-xl bg-brand/10 text-brand grid place-items-center">
+              <Store className="size-4" />
+            </span>
+          </div>
+          <div className="mt-2">
+            <span className="text-2xl font-extrabold tracking-tight text-zinc-900 tabular-nums">
+              {carteira.length}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] text-zinc-400">Ver todos os clientes</p>
+        </button>
       </div>
 
-      {/* Abas da carteira — mesmo visual das abas de Reuniões */}
-      <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-xl overflow-x-auto">
-        {([
-          { v: "geral",     icon: <Users className="size-3.5" />,          l: `Clientes gerais · ${carteira.length}` },
-          { v: "link",      icon: <Link2 className="size-3.5" />,          l: `Lojas que enviaram pelo link · ${responderam.length}` },
-          { v: "automacao", icon: <CalendarClock className="size-3.5" />,  l: `Automação rodando · ${rodando.length}` },
-        ] as const).map((a) => (
-          <button
-            key={a.v}
-            onClick={() => setFiltro(a.v)}
-            className={[
-              "flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg whitespace-nowrap transition-all",
-              filtro === a.v ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-800",
-            ].join(" ")}
-          >
-            {a.icon}{a.l}
-          </button>
-        ))}
-      </div>
-
-      {/* Busca */}
-      <div className="flex items-center gap-2 px-4 py-2.5 bg-white rounded-xl ring-1 ring-black/5 shadow-sm max-w-xs">
-        <Search className="size-4 text-zinc-400 shrink-0" />
-        <input
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-          placeholder="Filtrar cliente..."
-          className="bg-transparent outline-none text-sm flex-1"
-        />
-        {busca && (
-          <button onClick={() => setBusca("")} className="text-zinc-400 hover:text-zinc-700">
-            <X className="size-3.5" />
-          </button>
-        )}
-      </div>
-
-      {/* Tabela */}
-      <div className="bg-white rounded-xl ring-1 ring-black/5 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-zinc-100 grid grid-cols-[1fr_auto_auto] items-center gap-6">
-          <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">Farmácia</p>
-          <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider text-center w-28">Produtos</p>
-          <div className="w-72" />
-        </div>
-
-        <div className="divide-y divide-zinc-50">
-          {rows.length === 0 ? (
-            <div className="text-center py-12 text-zinc-400 text-sm">
-              {busca ? `Nenhuma farmácia encontrada para "${busca}".`
-                : filtro === "link" ? "Nenhuma loja mandou lista pelo link ainda."
-                : filtro === "automacao" ? "Nenhuma automação rodando agora."
-                : "Nenhuma farmácia na carteira."}
-            </div>
-          ) : (
-            rows.map((c) => {
-              // Lista já montada em campanha: some do verde, mas fica na tela
-              // com a data. `ultima_solicitacao` sobrevive ao "atendida".
-              const montado = !c.respondeu && c.ultima_solicitacao;
-              const lista = c.respondeu ? c.solicitacao : c.ultima_solicitacao;
-
-              return (
-              <div
-                key={c.farmacia_id}
-                onClick={() => { if (lista) onMontar(c); }}
-                className={`px-5 py-4 grid grid-cols-[1fr_auto_auto] items-center gap-6 transition-colors ${
-                  c.respondeu
-                    ? "hover:bg-emerald-50/40 cursor-pointer"
-                    : montado ? "hover:bg-zinc-50 cursor-pointer" : ""
+      {/* Barra de filtros + busca + atualizar */}
+      <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm p-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 bg-zinc-100/90 p-1 rounded-xl overflow-x-auto">
+          {([
+            { v: "geral",     icon: <Users className="size-3.5" />,         l: "Clientes gerais",            n: carteira.length },
+            { v: "link",      icon: <Link2 className="size-3.5" />,         l: "Enviaram pelo link",         n: responderam.length },
+            { v: "automacao", icon: <CalendarClock className="size-3.5" />, l: "Automação rodando",          n: rodando.length },
+          ] as const).map((a) => {
+            const ativo = filtro === a.v;
+            return (
+              <button
+                key={a.v}
+                onClick={() => setFiltro(a.v)}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg whitespace-nowrap transition-all ${
+                  ativo
+                    ? "bg-white text-zinc-900 shadow-sm ring-1 ring-black/5"
+                    : "text-zinc-500 hover:text-zinc-800"
                 }`}
               >
-                {/* Nome + estado */}
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className={`size-8 rounded-full grid place-items-center text-[11px] font-bold shrink-0 ${
-                    c.respondeu ? "bg-emerald-100 text-emerald-700" : "bg-zinc-100 text-zinc-400"
-                  }`}>
-                    {(c.farmacia_visivel ?? c.farmacia).slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-zinc-900 truncate">{c.farmacia_visivel ?? c.farmacia}</p>
-                    {c.nome_fachada && (
-                      <p className="text-[11px] text-zinc-400 truncate">{c.farmacia}</p>
-                    )}
-                    {c.respondeu && c.solicitacao ? (
-                      <p className="text-[11px] text-emerald-700 mt-0.5">
-                        {c.solicitacao.enviado_por ? `Enviado por ${c.solicitacao.enviado_por}` : "Lista enviada"}
-                        {admin && c.solicitacao.gestor && ` · link de ${c.solicitacao.gestor}`}
-                      </p>
-                    ) : montado ? (
-                      <p className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-1">
-                        <CheckCircle2 className="size-3 text-zinc-400" />
-                        {estadoDaCampanha(c)}
-                        {admin && (c.campanha?.gestor ?? c.ultima_solicitacao?.gestor) &&
-                          ` · ${c.campanha?.gestor ?? c.ultima_solicitacao?.gestor}`}
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-zinc-400 mt-0.5 italic flex items-center gap-1">
-                        <Clock className="size-3" /> aguardando o cliente enviar
-                      </p>
-                    )}
-                  </div>
-                </div>
+                {a.icon}
+                <span>{a.l}</span>
+                <span className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                  ativo ? "bg-zinc-100 text-zinc-800" : "bg-zinc-200/70 text-zinc-600"
+                }`}>
+                  {a.n}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-                {/* Produtos enviados */}
-                <div className="text-center w-28">
-                  {lista ? (
-                    <p className={`text-sm font-bold ${c.respondeu ? "text-emerald-600" : "text-zinc-400"}`}>
-                      {lista.produtos.length}
-                    </p>
-                  ) : (
-                    <p className="text-sm text-zinc-300">—</p>
-                  )}
-                </div>
+        <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+          <div className="flex items-center gap-2 px-3.5 py-2 bg-zinc-50 border border-zinc-200/90 rounded-xl flex-1 sm:w-64 focus-within:bg-white focus-within:border-brand/40 focus-within:ring-2 focus-within:ring-brand/15 transition">
+            <Search className="size-4 text-zinc-400 shrink-0" />
+            <input
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Filtrar farmácia ou quem enviou..."
+              className="bg-transparent outline-none text-sm flex-1 min-w-0 placeholder:text-zinc-400"
+            />
+            {busca && (
+              <button onClick={() => setBusca("")} className="text-zinc-400 hover:text-zinc-700">
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
 
-                {/* Ações */}
-                <div className="w-72 flex justify-end items-center gap-2">
-                  <button
-                    onClick={(e) => { e.stopPropagation(); copiarLink(c); }}
-                    disabled={!c.link}
-                    title={c.link ?? "Link indisponível"}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-600 border border-zinc-200 rounded-lg hover:bg-zinc-50 disabled:opacity-40 shrink-0 transition"
-                  >
-                    {copiado === c.farmacia_id
-                      ? <><Check className="size-3.5 text-emerald-600" /> Copiado</>
-                      : <><Copy className="size-3.5" /> Copiar link</>}
-                  </button>
-                  {c.respondeu ? (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onMontar(c); }}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-brand text-white rounded-lg hover:bg-brand/90 shrink-0"
-                    >
-                      Montar <ArrowRight className="size-3.5" />
-                    </button>
-                  ) : montado ? (
-                    // A lista continua de pé: dá para montar outra campanha em
-                    // cima dela sem esperar o cliente mandar tudo de novo.
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onMontar(c); }}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-zinc-600 border border-zinc-200 rounded-lg hover:bg-zinc-50 shrink-0 transition"
-                    >
-                      Montar de novo <ArrowRight className="size-3.5" />
-                    </button>
-                  ) : null}
-
-                  {/* Tira a lista da carteira — para o cliente que já foi
-                      atendido e não deve mais aparecer esperando. */}
-                  {lista && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setExcluindo(c); }}
-                      title="Excluir a lista deste cliente"
-                      aria-label={`Excluir a lista de ${c.farmacia_visivel ?? c.farmacia}`}
-                      className="size-7 rounded-lg grid place-items-center text-zinc-400 hover:bg-red-50 hover:text-red-500 shrink-0 transition"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              );
-            })
-          )}
+          <button
+            onClick={() => queryClient.invalidateQueries({ queryKey: ["ofertas-carteira"] })}
+            className="flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-zinc-700 bg-white border border-zinc-200 rounded-xl hover:bg-zinc-50 transition shrink-0"
+          >
+            <RefreshCw className={`size-4 ${atualizando ? "animate-spin text-brand" : ""}`} />
+            <span className="hidden sm:inline">Atualizar</span>
+          </button>
         </div>
       </div>
+
+      {/* Lista agrupada por prioridade visual */}
+      {carregando && carteira.length === 0 ? (
+        <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm py-16 flex items-center justify-center gap-2 text-zinc-400 text-sm">
+          <Loader2 className="size-4 animate-spin" /> Carregando carteira de clientes...
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm py-16 px-6 flex flex-col items-center justify-center text-center gap-2">
+          <div className="size-11 rounded-2xl bg-zinc-100 text-zinc-400 grid place-items-center mb-1">
+            <Store className="size-5" />
+          </div>
+          <p className="text-sm font-semibold text-zinc-800">
+            {busca
+              ? `Nenhuma farmácia encontrada para "${busca}"`
+              : filtro === "link"
+                ? "Nenhuma loja mandou lista pelo link ainda"
+                : filtro === "automacao"
+                  ? "Nenhuma automação rodando agora"
+                  : "Nenhuma farmácia na carteira"}
+          </p>
+          <p className="text-xs text-zinc-500 max-w-sm">
+            {busca || filtro !== "geral"
+              ? "Tente limpar os filtros para visualizar todas as farmácias da sua carteira."
+              : "Assim que os clientes receberem ou responderem pelos links, eles aparecerão aqui."}
+          </p>
+          {(busca || filtro !== "geral") && (
+            <button
+              onClick={() => { setBusca(""); setFiltro("geral"); }}
+              className="mt-2 px-3.5 py-1.5 text-xs font-semibold text-brand bg-brand/8 hover:bg-brand/15 rounded-lg transition"
+            >
+              Limpar filtros
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {esperandoRows.length > 0 && (
+            <SecaoCarteira
+              titulo="Prontas para montar"
+              subtitulo="Clientes que enviaram a lista pelo link e aguardam sua campanha"
+              contagem={esperandoRows.length}
+              destaque="emerald"
+            >
+              {esperandoRows.map((c) => (
+                <LinhaClienteCarteira
+                  key={c.farmacia_id}
+                  cliente={c}
+                  admin={admin}
+                  copiado={copiado === c.farmacia_id}
+                  onCopiarLink={() => copiarLink(c)}
+                  onMontar={() => onMontar(c)}
+                  onExcluir={() => setExcluindo(c)}
+                />
+              ))}
+            </SecaoCarteira>
+          )}
+
+          {montadosRows.length > 0 && (
+            <SecaoCarteira
+              titulo="Campanhas montadas"
+              subtitulo="Já atendidas — ficam aqui para consulta ou novo disparo até a próxima lista"
+              contagem={montadosRows.length}
+              destaque="slate"
+            >
+              {montadosRows.map((c) => (
+                <LinhaClienteCarteira
+                  key={c.farmacia_id}
+                  cliente={c}
+                  admin={admin}
+                  copiado={copiado === c.farmacia_id}
+                  onCopiarLink={() => copiarLink(c)}
+                  onMontar={() => onMontar(c)}
+                  onExcluir={() => setExcluindo(c)}
+                />
+              ))}
+            </SecaoCarteira>
+          )}
+
+          {aguardandoRows.length > 0 && (
+            <SecaoCarteira
+              titulo="Aguardando envio do cliente"
+              subtitulo="Copie o link exclusivo e envie para a farmácia preencher as ofertas"
+              contagem={aguardandoRows.length}
+              destaque="muted"
+            >
+              {aguardandoRows.map((c) => (
+                <LinhaClienteCarteira
+                  key={c.farmacia_id}
+                  cliente={c}
+                  admin={admin}
+                  copiado={copiado === c.farmacia_id}
+                  onCopiarLink={() => copiarLink(c)}
+                  onMontar={() => onMontar(c)}
+                  onExcluir={() => setExcluindo(c)}
+                />
+              ))}
+            </SecaoCarteira>
+          )}
+        </div>
+      )}
 
       <AlertDialog open={!!excluindo} onOpenChange={(aberto) => !aberto && setExcluindo(null)}>
         <AlertDialogContent>
@@ -3689,6 +4320,223 @@ function AbaClientes({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+function SecaoCarteira({
+  titulo, subtitulo, contagem, destaque, children,
+}: {
+  titulo: string;
+  subtitulo: string;
+  contagem: number;
+  destaque: "emerald" | "slate" | "muted";
+  children: React.ReactNode;
+}) {
+  const corPonto =
+    destaque === "emerald" ? "bg-emerald-500"
+    : destaque === "slate" ? "bg-blue-500"
+    : "bg-zinc-300";
+  const badgeCls =
+    destaque === "emerald"
+      ? "bg-emerald-50 text-emerald-700 ring-emerald-200/80"
+      : destaque === "slate"
+        ? "bg-zinc-100 text-zinc-700 ring-zinc-200"
+        : "bg-zinc-100 text-zinc-500 ring-zinc-200/80";
+
+  return (
+    <section className="bg-white rounded-2xl ring-1 ring-black/5 shadow-sm overflow-hidden">
+      <div className="px-5 py-3.5 border-b border-zinc-100 bg-zinc-50/50 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`size-2 rounded-full shrink-0 ${corPonto}`} />
+          <h2 className="text-xs font-bold text-zinc-700 uppercase tracking-wider">{titulo}</h2>
+          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ring-1 tabular-nums ${badgeCls}`}>
+            {contagem}
+          </span>
+        </div>
+        <p className="text-[11px] text-zinc-400">{subtitulo}</p>
+      </div>
+      <div className="divide-y divide-zinc-100">{children}</div>
+    </section>
+  );
+}
+
+function LinhaClienteCarteira({
+  cliente: c, admin, copiado, onCopiarLink, onMontar, onExcluir,
+}: {
+  cliente: ClienteCarteira;
+  admin: boolean;
+  copiado: boolean;
+  onCopiarLink: () => void;
+  onMontar: () => void;
+  onExcluir: () => void;
+}) {
+  // Lista já montada em campanha: some do verde, mas fica na tela
+  // com a data. `ultima_solicitacao` sobrevive ao "atendida".
+  const montado = !c.respondeu && !!c.ultima_solicitacao;
+  const lista = c.respondeu ? c.solicitacao : c.ultima_solicitacao;
+  const rodando = automacaoRodando(c);
+  const erroCampanha = c.campanha?.status === "erro";
+  const nome = c.farmacia_visivel ?? c.farmacia;
+  const qtdProdutos = lista?.produtos.length ?? 0;
+
+  return (
+    <div
+      onClick={() => { if (lista) onMontar(); }}
+      className={`px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+        c.respondeu
+          ? "border-l-[3px] border-l-emerald-500 hover:bg-emerald-50/35 cursor-pointer"
+          : montado
+            ? "hover:bg-zinc-50/80 cursor-pointer"
+            : "bg-zinc-50/20 hover:bg-zinc-50/60"
+      }`}
+    >
+      {/* Identidade e status da farmácia */}
+      <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
+        <div
+          className={`size-10 rounded-xl grid place-items-center text-xs font-bold shrink-0 ${
+            c.respondeu
+              ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+              : rodando
+                ? "bg-blue-50 text-blue-700 ring-1 ring-blue-200"
+                : montado
+                  ? "bg-zinc-100 text-zinc-600"
+                  : "bg-zinc-100/80 text-zinc-400"
+          }`}
+        >
+          {nome.slice(0, 2).toUpperCase()}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold text-zinc-900 truncate">{nome}</p>
+            {c.respondeu && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
+                Nova lista
+              </span>
+            )}
+            {!c.respondeu && rodando && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-blue-200/80">
+                <span className="size-1.5 rounded-full bg-blue-500 animate-pulse" />
+                Automação ativa
+              </span>
+            )}
+          </div>
+
+          {c.nome_fachada && (
+            <p className="text-[11px] text-zinc-400 truncate mt-0.5">{c.farmacia}</p>
+          )}
+
+          {c.respondeu && c.solicitacao ? (
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-emerald-700 font-medium">
+              <span className="inline-flex items-center gap-1">
+                <User className="size-3 shrink-0" />
+                {c.solicitacao.enviado_por ? `Enviado por ${c.solicitacao.enviado_por}` : "Lista enviada"}
+              </span>
+              {admin && c.solicitacao.gestor && (
+                <span className="inline-flex items-center gap-1 text-emerald-600/90">
+                  <Link2 className="size-3 shrink-0" />
+                  Link de {c.solicitacao.gestor}
+                </span>
+              )}
+            </div>
+          ) : montado ? (
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
+              <span
+                className={`inline-flex items-center gap-1 ${
+                  erroCampanha
+                    ? "text-red-600 font-medium"
+                    : rodando
+                      ? "text-blue-700 font-medium"
+                      : "text-zinc-500"
+                }`}
+              >
+                {erroCampanha
+                  ? <AlertCircle className="size-3 shrink-0" />
+                  : rodando
+                    ? <CalendarClock className="size-3 shrink-0" />
+                    : <CheckCircle2 className="size-3 shrink-0 text-zinc-400" />}
+                {estadoDaCampanha(c)}
+              </span>
+              {admin && (c.campanha?.gestor ?? c.ultima_solicitacao?.gestor) && (
+                <span className="text-zinc-400">
+                  · {c.campanha?.gestor ?? c.ultima_solicitacao?.gestor}
+                </span>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-zinc-400 mt-1 italic flex items-center gap-1">
+              <Clock className="size-3 shrink-0" /> Aguardando o cliente enviar pelo link
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Quantidade de produtos + ações */}
+      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-13 md:pl-0">
+        {lista ? (
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold tabular-nums ${
+              c.respondeu
+                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80"
+                : "bg-zinc-100 text-zinc-600"
+            }`}
+          >
+            <Layers className="size-3 opacity-75" />
+            {qtdProdutos} {qtdProdutos === 1 ? "produto" : "produtos"}
+          </span>
+        ) : (
+          <span className="text-xs text-zinc-300 px-2">—</span>
+        )}
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={(e) => { e.stopPropagation(); onCopiarLink(); }}
+            disabled={!c.link}
+            title={c.link ?? "Link indisponível"}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition shrink-0 disabled:opacity-40 ${
+              copiado
+                ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900"
+            }`}
+          >
+            {copiado
+              ? <><Check className="size-3.5 text-emerald-600" /> Copiado</>
+              : <><Copy className="size-3.5" /> Copiar link</>}
+          </button>
+
+          {c.respondeu ? (
+            <button
+              onClick={(e) => { e.stopPropagation(); onMontar(); }}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-brand text-white rounded-xl hover:bg-brand/90 shadow-sm shadow-brand/15 transition shrink-0"
+            >
+              Montar <ArrowRight className="size-3.5" />
+            </button>
+          ) : montado ? (
+            // A lista continua de pé: dá para montar outra campanha em
+            // cima dela sem esperar o cliente mandar tudo de novo.
+            <button
+              onClick={(e) => { e.stopPropagation(); onMontar(); }}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-200 rounded-xl hover:bg-zinc-50 hover:border-zinc-300 transition shrink-0"
+            >
+              Montar de novo <ArrowRight className="size-3.5" />
+            </button>
+          ) : null}
+
+          {/* Tira a lista da carteira — para o cliente que já foi
+              atendido e não deve mais aparecer esperando. */}
+          {lista && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onExcluir(); }}
+              title="Excluir a lista deste cliente"
+              aria-label={`Excluir a lista de ${nome}`}
+              className="size-8 rounded-xl grid place-items-center text-zinc-400 hover:bg-red-50 hover:text-red-600 shrink-0 transition"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

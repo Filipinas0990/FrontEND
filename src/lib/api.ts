@@ -1385,10 +1385,20 @@ export interface MidiaDisparo {
   rotulo?: string
 }
 
+/** Do que é feita a lista do disparo: criativos (imagens) ou mensagens de texto. */
+export type ConteudoDisparo = "criativo" | "texto"
+
 export interface CriarDisparoPayload {
   titulo: string
   mensagem: string
   midias?: MidiaDisparo[]
+  /**
+   * Disparo SÓ DE TEXTO: cada item é uma mensagem (um link, uma frase) que
+   * sai sozinha no grupo, com as mesmas regras de horário e término do
+   * criativo — uma mensagem por postagem quando repete. Não vai junto com
+   * `midias`, e a `mensagem` precisa ir vazia (a API recusa os dois casos).
+   */
+  textos?: string[]
   /**
    * Produtos do catálogo que geraram os criativos. É só isso que permite
    * reconstruir depois o que foi anunciado — as mídias são PNG rasterizado e
@@ -1440,6 +1450,8 @@ export interface DisparoResumo {
   titulo: string
   mensagem: string
   total_midias: number
+  /** "texto" = a lista é de mensagens, não de criativos. Backend antigo não manda. */
+  conteudo?: ConteudoDisparo
   farmacia_id: number | null
   total_grupos: number
   quando: string
@@ -1489,6 +1501,8 @@ export interface DisparoDetalhe {
   gestor?: string | null
   titulo: string
   mensagem: string
+  /** "texto" = `produtos` traz as mensagens, não rótulos de criativo. */
+  conteudo?: ConteudoDisparo
   farmacia_id: number | null
   quando: string
   status: string
@@ -1506,7 +1520,7 @@ export interface DisparoDetalhe {
   grupos: { jid: string; nome?: string }[]
   /** Índice do PRÓXIMO produto a sair — o que vem antes já foi postado. */
   cursor_midia: number
-  /** Rótulo de cada criativo, na ordem do rodízio. null = arte pronta. */
+  /** Rótulo de cada criativo (ou a mensagem, no disparo de texto), na ordem do rodízio. null = arte pronta. */
   produtos: (string | null)[]
   /** Índices em `produtos` que o gestor pausou — não saem até reativar. */
   produtos_pausados?: number[]

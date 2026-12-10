@@ -14,12 +14,26 @@
 export const PRODUTOS_POR_ENVIO = 3;
 
 /**
+ * Disparo SÓ DE TEXTO: uma mensagem por postagem. Cada link ou frase já é a
+ * postagem inteira — três balões de uma vez no grupo é cara de spam. Espelha
+ * `TEXTOS_POR_ENVIO` em `src/disparos/rodizio.ts`: mudar nos DOIS repos.
+ */
+export const TEXTOS_POR_ENVIO = 1;
+
+export type ConteudoRodizio = "criativo" | "texto";
+
+/** Quantos itens saem por postagem, conforme o que a lista carrega. */
+export function porEnvioDe(conteudo: ConteudoRodizio = "criativo"): number {
+  return conteudo === "texto" ? TEXTOS_POR_ENVIO : PRODUTOS_POR_ENVIO;
+}
+
+/**
  * Quantas postagens a lista rende. Sem o toggle "Repetir os produtos", é o que
  * decide quando a campanha se encerra sozinha; com ele, é só quanto tempo a
  * lista leva para dar uma volta.
  */
-export function postagensDaLista(totalProdutos: number): number {
-  return Math.ceil(totalProdutos / PRODUTOS_POR_ENVIO);
+export function postagensDaLista(totalProdutos: number, conteudo: ConteudoRodizio = "criativo"): number {
+  return Math.ceil(totalProdutos / porEnvioDe(conteudo));
 }
 
 /**
@@ -42,11 +56,14 @@ export function descreverRodizio(
   repete: boolean,
   horariosPorDia?: number,
   daVolta = false,
+  conteudo: ConteudoRodizio = "criativo",
 ): string {
-  const contagem = `${totalProdutos} produto(s)`;
-  if (!repete || totalProdutos <= PRODUTOS_POR_ENVIO) return contagem;
+  const texto = conteudo === "texto";
+  const porEnvio = porEnvioDe(conteudo);
+  const contagem = texto ? `${totalProdutos} mensagem(ns)` : `${totalProdutos} produto(s)`;
+  if (!repete || totalProdutos <= porEnvio) return contagem;
 
-  const postagens = postagensDaLista(totalProdutos);
+  const postagens = postagensDaLista(totalProdutos, conteudo);
   const duracao = horariosPorDia && horariosPorDia > 0
     ? `${postagens} postagens, cerca de ${Math.ceil(postagens / horariosPorDia)} dia(s)`
     : `${postagens} postagens`;
@@ -55,5 +72,6 @@ export function descreverRodizio(
     ? `A lista dá a volta a cada ${duracao} e a campanha só encerra na data de término`
     : `A lista rende ${duracao} e a campanha encerra quando ela acabar (ou na data de término, o que vier primeiro)`;
 
-  return `${contagem} — ${PRODUTOS_POR_ENVIO} por postagem. ${fim}`;
+  const ritmo = texto ? "uma por postagem" : `${porEnvio} por postagem`;
+  return `${contagem} — ${ritmo}. ${fim}`;
 }
